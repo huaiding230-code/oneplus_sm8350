@@ -7653,7 +7653,7 @@ index e31b72a674e0e3663e7fdb26b7b33313595de7b3..aade57b265123be5b4e793442ce49b64
 +#ifdef CONFIG_KSU_SUSFS
 +	bool should_check_current = (likely(!strcmp(name, "current") &&
 +					     current_uid().val >= 10000 &&
-+					     ksu_selinux_hide_running));
++					     smp_load_acquire(&ksu_selinux_hide_running)));
 +#endif
  
  	/*
@@ -7812,7 +7812,7 @@ index ee2bcca111005d643202d0855896984eaf41a63e..189405bf31ba5adbb7e7a230d3afa5fb
 +
 +static ssize_t handle_sel_write_context(struct file *file, char *buf, size_t size)
 +{
-+	if (current_uid().val >= 10000 && ksu_selinux_hide_running)
++	if (current_uid().val >= 10000 && smp_load_acquire(&ksu_selinux_hide_running))
 +		return susfs_sel_write_context(file, buf, size);
 +	return sel_write_context(file, buf, size);
 +}
@@ -7888,7 +7888,7 @@ index ee2bcca111005d643202d0855896984eaf41a63e..189405bf31ba5adbb7e7a230d3afa5fb
 +
 +static ssize_t handle_sel_write_access(struct file *file, char *buf, size_t size)
 +{
-+	if (current_uid().val >= 10000 && ksu_selinux_hide_running)
++	if (current_uid().val >= 10000 && smp_load_acquire(&ksu_selinux_hide_running))
 +		return susfs_sel_write_access(file, buf, size);
 +	return sel_write_access(file, buf, size);
 +}
