@@ -472,7 +472,7 @@ index eeabb73..a46d7fd 100644
 +		WRITE_ONCE(fake_ss.status_page, status_page);
 +
 +	ready = snapshot_ready && READ_ONCE(fake_ss.status_page);
-+	WRITE_ONCE(ksu_selinux_hide_running,
++	smp_store_release(&ksu_selinux_hide_running,
 +		ready && READ_ONCE(ksu_selinux_hide_enabled));
 +}
 +
@@ -587,7 +587,7 @@ index eeabb73..a46d7fd 100644
 +
 +struct selinux_state *ksu_selinux_hide_select_state(struct selinux_state *state)
 +{
-+	if (READ_ONCE(ksu_selinux_hide_running) &&
++	if (smp_load_acquire(&ksu_selinux_hide_running) &&
 +	    smp_load_acquire(&legacy_snapshot_ready) &&
 +	    READ_ONCE(fake_ss.status_page) &&
 +	    from_kuid(&init_user_ns, current_uid()) >= 10000)
