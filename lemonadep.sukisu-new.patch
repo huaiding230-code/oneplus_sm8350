@@ -459,9 +459,19 @@ index eeabb73..a46d7fd 100644
 +
 +static void ksu_legacy_update_running(void)
 +{
-+	bool ready = smp_load_acquire(&legacy_snapshot_ready) &&
-+		READ_ONCE(fake_ss.status_page);
++	struct page *status_page = READ_ONCE(ksu_fake_status_page);
++	bool snapshot_ready = smp_load_acquire(&legacy_snapshot_ready);
++	bool ready;
 +
++	/*
++	 * Snapshot and fake-page setup run on separate boot paths. Refresh the
++	 * copied state from the published page on every update so either order
++	 * (snapshot first or page first) reaches the same ready state.
++	 */
++	if (snapshot_ready && status_page)
++		WRITE_ONCE(fake_ss.status_page, status_page);
++
++	ready = snapshot_ready && READ_ONCE(fake_ss.status_page);
 +	WRITE_ONCE(ksu_selinux_hide_running,
 +		ready && READ_ONCE(ksu_selinux_hide_enabled));
 +}
@@ -592,7 +602,8 @@ index eeabb73..a46d7fd 100644
 @@ -360,6 +512,12 @@ static int ksu_prepare_fake_status_page()
  #endif
  
- 	ksu_fake_status_page = new_page;
+-	ksu_fake_status_page = new_page;
++	WRITE_ONCE(ksu_fake_status_page, new_page);
 +#if defined(CONFIG_KSU_SUSFS) && defined(KSU_COMPAT_HAS_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +	if (smp_load_acquire(&legacy_snapshot_ready))
