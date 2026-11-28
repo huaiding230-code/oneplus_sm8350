@@ -426,3 +426,264 @@ index a6d606a..0cc4695 100644
  		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
  			pr_err("install ksu fd reply err\n");
  			ksu_close_fd(fd);
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index eeabb73..a46d7fd 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -332,6 +332,158 @@ extern struct selinux_state selinux_state;
+ #endif
+ 
+ static struct page *ksu_fake_status_page __read_mostly = nullptr;
++
++#if defined(CONFIG_KSU_SUSFS) && defined(KSU_COMPAT_HAS_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/*
++ * Linux 5.4 stores the live policy in selinux_state.ss. Keep an immutable
++ * pre-KSU policy view for the SELinux context/status/access paths wired by
++ * the companion OnePlus 5.4 kernel patch. The SID table and class map are
++ * shared with the live state and retained by security_load_policy() while
++ * fake_state still references them.
++ */
++#include <linux/mutex.h>
++#include <linux/user_namespace.h>
++#include <linux/vmalloc.h>
++#include <security.h>
++#include <ss/policydb.h>
++#include <ss/services.h>
++
++struct selinux_state fake_state;
++bool ksu_selinux_hide_running __read_mostly = false;
++static struct selinux_ss fake_ss;
++static bool legacy_snapshot_ready;
++static DEFINE_MUTEX(legacy_snapshot_mutex);
++
++static void ksu_legacy_update_running(void)
++{
++	bool ready = smp_load_acquire(&legacy_snapshot_ready) &&
++		READ_ONCE(fake_ss.status_page);
++
++	WRITE_ONCE(ksu_selinux_hide_running,
++		ready && READ_ONCE(ksu_selinux_hide_enabled));
++}
++
++int ksu_selinux_hide_snapshot_legacy(void)
++{
++	struct selinux_ss *live_ss;
++	struct sidtab *sidtab;
++	struct selinux_map map;
++	struct policy_file fp;
++	void *data = NULL;
++	size_t len = 0;
++	u32 generation;
++	int attempt, ret = -EAGAIN;
++
++	mutex_lock(&legacy_snapshot_mutex);
++	if (smp_load_acquire(&legacy_snapshot_ready)) {
++		ret = 0;
++		goto out;
++	}
++
++	live_ss = READ_ONCE(selinux_state.ss);
++	if (!live_ss || !selinux_initialized(&selinux_state))
++		goto out;
++
++	/*
++	 * security_read_policy() serializes the policydb copy under
++	 * policy_rwlock. Recheck the generation and associated object pointers
++	 * before publishing fake_state, so a concurrent reload cannot free the
++	 * SID table or mapping between the copy and publication.
++	 */
++	for (attempt = 0; attempt < 4; attempt++) {
++		read_lock(&live_ss->policy_rwlock);
++		generation = READ_ONCE(live_ss->latest_granting);
++		sidtab = live_ss->sidtab;
++		map = live_ss->map;
++		read_unlock(&live_ss->policy_rwlock);
++
++		data = NULL;
++		len = 0;
++		ret = security_read_policy(&selinux_state, &data, &len);
++		if (ret) {
++			bool changed;
++
++			read_lock(&live_ss->policy_rwlock);
++			changed = live_ss->latest_granting != generation ||
++				live_ss->sidtab != sidtab ||
++				live_ss->map.mapping != map.mapping ||
++				live_ss->map.size != map.size;
++			read_unlock(&live_ss->policy_rwlock);
++			if (changed) {
++				vfree(data);
++				data = NULL;
++				ret = -EAGAIN;
++				continue;
++			}
++			goto out;
++		}
++		if (!data || !len) {
++			ret = -EINVAL;
++			goto out;
++		}
++
++		fp.data = data;
++		fp.len = len;
++		ret = policydb_read(&fake_ss.policydb, &fp);
++		if (ret) {
++			/* policydb_read() destroys its partially initialized policydb. */
++			memset(&fake_ss.policydb, 0, sizeof(fake_ss.policydb));
++			goto out;
++		}
++		fake_ss.policydb.len = len;
++
++		read_lock(&live_ss->policy_rwlock);
++		if (live_ss->latest_granting != generation ||
++		    live_ss->sidtab != sidtab ||
++		    live_ss->map.mapping != map.mapping ||
++		    live_ss->map.size != map.size) {
++			read_unlock(&live_ss->policy_rwlock);
++			policydb_destroy(&fake_ss.policydb);
++			memset(&fake_ss.policydb, 0, sizeof(fake_ss.policydb));
++			vfree(data);
++			data = NULL;
++			ret = -EAGAIN;
++			continue;
++		}
++
++		rwlock_init(&fake_ss.policy_rwlock);
++		mutex_init(&fake_ss.status_lock);
++		fake_ss.sidtab = sidtab;
++		fake_ss.latest_granting = generation;
++		fake_ss.map = map;
++		fake_ss.status_page = READ_ONCE(ksu_fake_status_page);
++		fake_state = selinux_state;
++		fake_state.ss = &fake_ss;
++		selinux_mark_initialized(&fake_state);
++		/* Publish the complete snapshot before policy reload can proceed. */
++		smp_store_release(&legacy_snapshot_ready, true);
++		read_unlock(&live_ss->policy_rwlock);
++
++		ret = 0;
++		break;
++	}
++
++out:
++	vfree(data);
++	mutex_unlock(&legacy_snapshot_mutex);
++	if (ret && ret != -EAGAIN)
++		pr_warn_ratelimited("selinux_hide: Linux 5.4 policy snapshot failed: %d\n", ret);
++	ksu_legacy_update_running();
++	return ret;
++}
++
++struct selinux_state *ksu_selinux_hide_select_state(struct selinux_state *state)
++{
++	if (READ_ONCE(ksu_selinux_hide_running) &&
++	    smp_load_acquire(&legacy_snapshot_ready) &&
++	    READ_ONCE(fake_ss.status_page) &&
++	    from_kuid(&init_user_ns, current_uid()) >= 10000)
++		return &fake_state;
++	return state;
++}
++EXPORT_SYMBOL_GPL(ksu_selinux_hide_select_state);
++#endif /* Linux 5.4 + SUSFS */
+ static int ksu_prepare_fake_status_page()
+ {
+ 	struct page *real_page = ksu_selinux_kernel_status_page();
+@@ -360,6 +512,12 @@ static int ksu_prepare_fake_status_page()
+ #endif
+ 
+ 	ksu_fake_status_page = new_page;
++#if defined(CONFIG_KSU_SUSFS) && defined(KSU_COMPAT_HAS_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++	if (smp_load_acquire(&legacy_snapshot_ready))
++		WRITE_ONCE(fake_ss.status_page, new_page);
++	ksu_legacy_update_running();
++#endif
+     
+ 	pr_info("selinux_hide: ksu_fake_status_page ready! seq=%d\n", fake_status->sequence);
+             
+@@ -379,7 +537,9 @@ static int ksu_prepare_fake_status_page()
+  *   <  4.3 : extern bool fake_status_initialize_key;
+  *            test with a plain READ_ONCE().
+  */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || !defined(KSU_COMPAT_HAS_SELINUX_STATE)
+ bool ksu_selinux_hide_running __read_mostly = false;
++#endif
+ struct page *fake_status __read_mostly = NULL;
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 3, 0)
+@@ -511,8 +671,12 @@ page_ok:
+ 	if (fake_status) {
+ 		if (ksu_fake_status_init_pending())
+ 			ksu_fake_status_init_stop();
++#if defined(KSU_COMPAT_HAS_SELINUX_STATE) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++		ksu_legacy_update_running();
++#else
+ 		if (ksu_selinux_hide_enabled)
+ 			ksu_selinux_hide_running = true;
++#endif
+ 	} else {
+ 		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
+ 	}
+@@ -559,8 +723,12 @@ static int selinux_hide_feature_set(u64 value)
+ 		ksu_selinux_hide_enabled = false;
+ 
+ #ifdef CONFIG_KSU_SUSFS
++#if defined(KSU_COMPAT_HAS_SELINUX_STATE) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++	ksu_legacy_update_running();
++#else
+ 	// kernel-side status/context/access spoof follows this flag
+ 	ksu_selinux_hide_running = ksu_selinux_hide_enabled && !!fake_status;
++#endif
+ #endif
+ 
+ 	return ret;
+diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
+index d3e244d..64a48fe 100644
+--- a/kernel/feature/selinux_hide.h
++++ b/kernel/feature/selinux_hide.h
+@@ -16,6 +16,15 @@
+ #ifndef __KSU_H_SELINUX_HIDE
+ #define __KSU_H_SELINUX_HIDE
+ 
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && \
++    defined(KSU_COMPAT_HAS_SELINUX_STATE) && defined(CONFIG_KSU_SUSFS)
++struct selinux_state;
++int ksu_selinux_hide_snapshot_legacy(void);
++struct selinux_state *ksu_selinux_hide_select_state(struct selinux_state *state);
++#endif
++
+ void ksu_selinux_hide_init();
+ void ksu_selinux_hide_exit();
+ #ifdef CONFIG_KSU_SUSFS
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+index e625226..446a511 100644
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -588,11 +588,24 @@ static int ksu_policy_publish(struct policydb *db, size_t base_len,
+ 
+ void apply_kernelsu_rules(void)
+ {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && \
++    defined(KSU_COMPAT_HAS_SELINUX_STATE) && defined(CONFIG_KSU_SUSFS)
++	int snapshot_ret;
++#endif
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ 	struct policydb *db;
+ 	struct selinux_policy *pol, *old_pol;
+ #endif
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && \
++    defined(KSU_COMPAT_HAS_SELINUX_STATE) && defined(CONFIG_KSU_SUSFS)
++	/* Capture the untouched policy before this function installs KSU rules. */
++	snapshot_ret = ksu_selinux_hide_snapshot_legacy();
++	if (snapshot_ret)
++		pr_warn_once("selinux_hide: 5.4 policy snapshot unavailable (%d); fake_state view stays disabled\n",
++			     snapshot_ret);
++#endif
++
+ 	if (!getenforce()) {
+ 		pr_info("SELinux permissive or disabled, apply rules!\n");
+ 	}
