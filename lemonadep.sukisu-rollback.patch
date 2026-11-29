@@ -215,7 +215,7 @@ index 067c271..245faa3 100644
  	u32 count;
 @@ -707,6 +868,11 @@ static int ksu_prepare_fake_status_page(void)
  #endif
- 
+-	ksu_fake_status_page = new_page;
 +	WRITE_ONCE(ksu_fake_status_page, new_page);
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
 +	if (smp_load_acquire(&legacy_snapshot_ready))
