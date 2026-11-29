@@ -64,6 +64,8 @@ jobs:
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+          echo "Pinned SukiSU baseline: 35106 (025fc9e5609add390d7490c24d8a2afafaceff8e)"
 
           # Use the SukiSU integration patch from the successful 35106 build.
           # The current sukisu-new patch targets the later 35115 source layout.
