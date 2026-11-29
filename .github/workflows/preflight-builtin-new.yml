@@ -50,14 +50,6 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
           echo "KERNEL_ROLLBACK_PATCH=PASS"
 
-      - name: Upload exact SukiSU 35106 source for patch diagnosis
-        uses: actions/upload-artifact@v7
-        with:
-          name: sukisu-35106-selinux-hide-source
-          path: ${{ runner.temp }}/sukisu-35106-source/kernel/feature/selinux_hide.c
-          if-no-files-found: error
-          retention-days: 1
-
       - name: Apply SukiSU 35106 rollback patch
         run: |
           set -euo pipefail
@@ -70,13 +62,6 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "$SUKISU_COMMIT"
 
           cd "$KSU"
-          mkdir -p "${RUNNER_TEMP}/sukisu-35106-source/kernel/feature"
-          cp kernel/feature/selinux_hide.c "${RUNNER_TEMP}/sukisu-35106-source/kernel/feature/selinux_hide.c"
-          echo "Captured baseline file from $(git rev-parse HEAD)"
-          echo "=== 35106 selinux_hide.c status-page context ==="
-          grep -n -B12 -A14 'ksu_fake_status_page' kernel/feature/selinux_hide.c || true
-          echo "=== 35106 fake-status function ==="
-          grep -n -A80 'ksu_prepare_fake_status_page' kernel/feature/selinux_hide.c || true
           patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
