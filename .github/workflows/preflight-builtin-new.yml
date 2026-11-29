@@ -62,6 +62,10 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "$SUKISU_COMMIT"
 
           cd "$KSU"
+          echo "=== 35106 selinux_hide.c status-page context ==="
+          grep -n -B12 -A14 'ksu_fake_status_page' kernel/feature/selinux_hide.c || true
+          echo "=== 35106 fake-status function ==="
+          grep -n -A80 'ksu_prepare_fake_status_page' kernel/feature/selinux_hide.c || true
           patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
