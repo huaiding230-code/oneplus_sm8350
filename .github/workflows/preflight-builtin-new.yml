@@ -85,20 +85,6 @@ jobs:
           }
           echo "SukiSU source commit: $ACTUAL_SUKISU"
 
-          # Compare the exact known-good 35106 source with the 35115 source.
-          # This creates diagnostic evidence only; it does not modify either new patch.
-          BASE_SUKISU="025fc9e5609add390d7490c24d8a2afafaceff8e"
-          git -C "$KSU" fetch --no-tags --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$BASE_SUKISU"
-          ACTUAL_BASE="$(git -C "$KSU" rev-parse FETCH_HEAD)"
-          [[ "$ACTUAL_BASE" == "$BASE_SUKISU" ]] || {
-            echo "::error::Could not fetch exact SukiSU 35106 baseline"
-            exit 1
-          }
-          git -C "$KSU" diff --stat "$BASE_SUKISU" "$SUKISU_COMMIT" > "${GITHUB_WORKSPACE}/sukisu-upstream-35106-to-35115.stat"
-          git -C "$KSU" diff --binary --full-index "$BASE_SUKISU" "$SUKISU_COMMIT" > "${GITHUB_WORKSPACE}/sukisu-upstream-35106-to-35115.patch"
-          echo "SukiSU upstream delta: $(wc -l < "${GITHUB_WORKSPACE}/sukisu-upstream-35106-to-35115.patch") lines"
-          sha256sum "${GITHUB_WORKSPACE}/sukisu-upstream-35106-to-35115.patch"
-
           cd "$KSU"
           patch_path="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           test -s "$patch_path"
@@ -107,12 +93,3 @@ jobs:
 
           echo "SUKISU_PATCH_APPLY=PASS"
           echo "PREFLIGHT=PASS"
-
-      - name: Upload exact SukiSU upstream source delta
-        uses: actions/upload-artifact@v7
-        with:
-          name: SukiSU-upstream-delta-35106-to-35115
-          path: |
-            sukisu-upstream-35106-to-35115.patch
-            sukisu-upstream-35106-to-35115.stat
-          retention-days: 1
