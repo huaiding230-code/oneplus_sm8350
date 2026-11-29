@@ -96,6 +96,7 @@ jobs:
           # Generate a source rollback from the exact 35106 -> 35115 upstream
           # delta. Three-way reverse merge keeps local patch hunks where they
           # do not overlap upstream edits.
+          KERNEL="${GITHUB_WORKSPACE}/kernel_source"
           BASELINE_COMMIT="025fc9e5609add390d7490c24d8a2afafaceff8e"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$BASELINE_COMMIT"
           git -C "$KSU" config user.name "github-actions[bot]"
@@ -182,6 +183,7 @@ diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
 KERNEL_ROLLBACK
           test -s "$GITHUB_WORKSPACE/lemonadep.kernel-rollback.patch"
           patch --dry-run --batch --forward --fuzz=0 -p1 -d "$KERNEL" < "$GITHUB_WORKSPACE/lemonadep.kernel-rollback.patch"
+          patch --batch --forward --fuzz=0 -p1 -d "$KERNEL" < "$GITHUB_WORKSPACE/lemonadep.kernel-rollback.patch"
           echo "KERNEL_ROLLBACK_PATCH=PASS"
 
           cd "$GITHUB_WORKSPACE"
