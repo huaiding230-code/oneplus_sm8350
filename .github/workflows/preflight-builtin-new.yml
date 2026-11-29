@@ -92,4 +92,14 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$patch_path"
 
           echo "SUKISU_PATCH_APPLY=PASS"
+
+          # Diagnostic trial: verify whether the exact 35106->35115 upstream
+          # delta can be reversed after the existing local patch, with zero fuzz.
+          BASELINE_COMMIT="025fc9e5609add390d7490c24d8a2afafaceff8e"
+          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$BASELINE_COMMIT"
+          git -C "$KSU" diff --binary --no-renames "$BASELINE_COMMIT" "$SUKISU_COMMIT" > "$GITHUB_WORKSPACE/sukisu-upstream-reverse-test.patch"
+          test -s "$GITHUB_WORKSPACE/sukisu-upstream-reverse-test.patch"
+          patch --dry-run --batch --reverse --fuzz=0 -p1 < "$GITHUB_WORKSPACE/sukisu-upstream-reverse-test.patch"
+          echo "SUKISU_35106_REVERSE_DRYRUN=PASS"
+
           echo "PREFLIGHT=PASS"
