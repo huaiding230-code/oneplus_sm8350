@@ -760,4 +760,83 @@ diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 +		pr_info_once("TIF_KSU_DISABLE_ESCAPE_WITH_ROOT found, don't escape!\n");
  		goto out_abort_creds;
  	}
+
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -855,7 +855,7 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+ 	{ .cmd = KSU_IOCTL_GET_INFO, .name = "GET_INFO", .handler = do_get_info, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_GET_INFO_LEGACY, .name = "GET_INFO_LEGACY", .handler = do_get_info_legacy, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_REPORT_EVENT, .name = "REPORT_EVENT", .handler = do_report_event, .perm_check = only_root },
+-	{ .cmd = KSU_IOCTL_SET_SEPOLICY, .name = "SET_SEPOLICY", .handler = do_set_sepolicy, .perm_check = only_root },
++	{ .cmd = KSU_IOCTL_SET_SEPOLICY, .name = "SET_SEPOLICY", .handler = do_set_sepolicy, .perm_check = require_load_policy_perm },
+ 	{ .cmd = KSU_IOCTL_CHECK_SAFEMODE, .name = "CHECK_SAFEMODE", .handler = do_check_safemode, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_GET_ALLOW_LIST, .name = "GET_ALLOW_LIST", .handler = do_get_allow_list, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_GET_ALLOW_LIST, .name = "GET_ALLOW_LIST", .handler = do_get_allow_list, .perm_check = manager_or_root },
+diff --git a/kernel/supercall/internal.h b/kernel/supercall/internal.h
+--- a/kernel/supercall/internal.h
++++ b/kernel/supercall/internal.h
+@@ -3,6 +3,7 @@
  
+ bool only_manager(void);
+ bool only_root(void);
++bool require_load_policy_perm(void);
+ bool manager_or_root(void);
+ bool always_allow(void);
+ bool allowed_for_su(void);
+diff --git a/kernel/include/util.h b/kernel/include/util.h
+--- a/kernel/include/util.h
++++ b/kernel/include/util.h
+@@ -147,4 +147,14 @@
+ 	return f;
+ }
+ 
++/* Match avc_has_perm() to the target kernel's SELinux API.
++ * Kbuild detects the state-argument form from the target headers.
++ */
++#if defined(KSU_COMPAT_HAS_SELINUX_STATE)
++extern struct selinux_state selinux_state;
++#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
++#else
++#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
++#endif
++
+ #endif // __KSU_H_UTIL
+diff --git a/kernel/supercall/perm.c b/kernel/supercall/perm.c
+--- a/kernel/supercall/perm.c
++++ b/kernel/supercall/perm.c
+@@ -23,3 +23,34 @@
+ 	return is_manager() || ksu_is_allow_uid_for_current(current_uid().val);
+ 
+ }
++/*
++ * current_sid() is not available in every supported vendor kernel.
++ * On older trees, obtain the SID from the current task's SELinux credentials.
++ */
++static inline u32 ksu_current_sid(void)
++{
++#ifdef KSU_COMPAT_HAS_CURRENT_SID
++	return current_sid();
++#else
++	const struct cred *cred = current_cred();
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
++	const struct task_security_struct *tsec = selinux_cred(cred);
++#else
++	const struct cred_security_struct *tsec = selinux_cred(cred);
++#endif
++	return tsec ? tsec->sid : 0;
++#endif
++}
++
++bool require_load_policy_perm(void)
++{
++	u32 sid = ksu_current_sid();
++
++	/* An unknown SID must never pass this authorization check. */
++	if (!sid)
++		return false;
++
++	return ksu_avc_has_perm_compat(sid, SECINITSID_SECURITY,
++				       SECCLASS_SECURITY, SECURITY__LOAD_POLICY,
++				       NULL) == 0;
++}
