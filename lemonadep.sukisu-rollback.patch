@@ -213,7 +213,7 @@ index 067c271..245faa3 100644
  struct ksu_sepol_hide_set {
  	struct rcu_head rcu;
  	u32 count;
-@@ -707,6 +868,11 @@ static int ksu_prepare_fake_status_page(void)
+@@ -707,5 +868,10 @@ static int ksu_prepare_fake_status_page(void)
  #endif
 -	ksu_fake_status_page = new_page;
 +	WRITE_ONCE(ksu_fake_status_page, new_page);
