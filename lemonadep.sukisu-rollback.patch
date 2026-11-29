@@ -1,0 +1,4086 @@
+diff --git a/kernel/.gitignore b/kernel/.gitignore
+deleted file mode 100644
+index 268406c9adbe37b1ce2ca44e8be049ce8dede41d..0000000000000000000000000000000000000000
+--- b/kernel/.gitignore
++++ /dev/null
+@@ -1,24 +0,0 @@
+-.cache/
+-.thinlto-cache/
+-compile_commands.json
+-*.ko
+-*.o
+-*.mod
+-*.lds
+-*.mod.o
+-.*.o*
+-.*.mod*
+-*.ko*
+-*.mod.c
+-*.symvers*
+-*.order
+-.*.cmd
+-.tmp_versions/
+-libs/
+-obj/
+-.ddk-version
+-.vscode/settings.json
+-ksu_uapi.h
+-.clangd
+-out
+-preinit/runner.elf
+diff --git a/kernel/INTERNAL.md b/kernel/INTERNAL.md
+index 263ee0bcd6244ea79c6415bda08c831940b007a8..886678bba4cf4f6b404180fa7661502c181cd554 100644
+--- b/kernel/INTERNAL.md
++++ a/kernel/INTERNAL.md
+@@ -1,43 +1,4 @@
+ # Quirks / Adaptations
+-
+-## layout
+-
+-The tree follows the main branch's `kernel/` layout:
+-
+-- `core/` — module entry. `core/init.c` is the single translation unit,
+-  `core/unity.h` lists every included header and source in build order,
+-  `core/boot.c` holds feature registration and build info, and
+-  `core/module.c` holds the LKM entry plus module metadata.
+-- `include/` — shared headers (`arch.h`, `klog.h`, `ksu.h`, `util.h`,
+-  `prelude.h`); `include/uapi` is a symlink to the repo-root `uapi/`.
+-- `compat/` — backported kernel headers for old kernels
+-  (`linux_hashtable.h`, `linux_overflow.h`).
+-- `external/` — vendored third-party code (`chibihash64.h`).
+-- `hook/` — hooking. `lsm/` holds the version-specific LSM backends
+-  (`static.c`, `list.c`, `ultralegacy.c`, `manual.c` plus the arm32
+-  `ultralegacy_port.h`), `arm/` and `arm64/` hold the arch-specific
+-  syscall-table and branch-link backends, and the shared plumbing lives
+-  directly in `hook/` (`kprobes.h`, `syscall_table.h`, `vmap_patch.h`,
+-  `setuid_hook.c`).
+-- `infra/` — generic plumbing (event queue, file wrapper, mount ns,
+-  `kallsyms.h`).
+-- `feature/` — user-visible features and their toggles, including the
+-  AVC audit helpers (`avc_audit.h`, `avc_audit_port.h`) and
+-  `hosts_redirect.h`.
+-- `manager/`, `policy/` — manager identity/app signing, allowlist and profiles.
+-- `preinit/` — first-stage runner and its embedded blob.
+-- `runtime/` — boot events and ksud integration.
+-- `selinux/` — policy loading, rules and hooks into selinuxfs.
+-- `sulog/` — event log plus the ring buffer (`ring.h`) used by sucompat.
+-- `supercall/` — syscall entry, permission checks, dispatch and the
+-  legacy `toolkit.h` command IDs.
+-- `extension/` — optional extensions (KPM, SUSFS, spoofing).
+-- `legacy/` — unreferenced experiments kept for reference; never built.
+-
+-Unity-build rules: add new `.c` files to `core/unity.h` at the right
+-point (order matters), keep includes relative to `kernel/`, and never
+-list a fragment in the Makefile as a separate object.
+-
+ ## differences
+ 
+ ### C-style
+@@ -96,9 +57,6 @@
+ ### selinux_hide
+ - we have a thin implementation downstream
+ - no kallsyms reliance, we hunt file operations instead, we try to keep this if possible.
+-- module builds are the exception: the few unexported SELinux helpers this
+-  implementation calls directly (status page, context parse, av compute) are
+-  resolved through kallsyms and fall back to native behaviour when missing.
+ 
+ ### safe mode
+ - the implementation accepts 3x VOLUME_UP or 3x VOLUME_DOWN to trigger safemode
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+deleted file mode 100644
+index 957004117b20f09ea0b0f37a326f2f4093349680..0000000000000000000000000000000000000000
+--- b/kernel/Kbuild
++++ /dev/null
+@@ -1,42 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# SukiSU kernel module -- unity build (single translation unit).
+-# Every source fragment is folded into core/init.c; core/unity.h lists the
+-# include order. kbuild reads this file for in-tree and M= builds alike.
+-# kernel/Makefile only wraps the manual targets.
+-#
+-# Build configuration lives in kernel/kbuild-config/*.mk:
+-#   version.mk  - build identity, kernel version/type, hook mode banner
+-#   kpm.mk      - KPM gate and KPM structure probes
+-#   manager.mk  - manager package/signature constants
+-#   compat.mk   - kernel API compatibility probes
+-#   cflags.mk   - compiler flags for the unity object
+-#   susfs.mk    - SUSFS banner/version detection
+-
+-# NOTE: unity build. single unit.
+-
+-obj-$(CONFIG_KSU) := kernelsu.o
+-kernelsu-y := core/init.o
+-
+-CFLAGS_core/init.o += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
+-CFLAGS_core/init.o += -I$(objtree)/security/selinux
+-
+-MDIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+-KSU_KBUILD_DIR := $(MDIR)/kbuild-config
+-
+-# Includes in the unity manifest are written relative to kernel/.
+-CFLAGS_core/init.o += -I$(MDIR) -I$(MDIR)/include
+-
+-$(info -- MDIR: $(MDIR))
+-
+-include $(KSU_KBUILD_DIR)/version.mk
+-include $(KSU_KBUILD_DIR)/kpm.mk
+-include $(KSU_KBUILD_DIR)/manager.mk
+-include $(KSU_KBUILD_DIR)/compat.mk
+-include $(KSU_KBUILD_DIR)/cflags.mk
+-include $(KSU_KBUILD_DIR)/susfs.mk
+-
+-# kbuild before 5.4 keys per-file flags by basename only; keep both spellings
+-# in sync so either kbuild version sees the same flags for core/init.o.
+-CFLAGS_init.o = $(CFLAGS_core/init.o)
+-CFLAGS_REMOVE_init.o = $(CFLAGS_REMOVE_core/init.o)
+diff --git a/kernel/Kconfig b/kernel/Kconfig
+index 21072817d52de99c2bc66289bc04eb8f4d5d94fe..74cf420e938549e94290b9803468b65743f1c3ab 100644
+--- b/kernel/Kconfig
++++ a/kernel/Kconfig
+@@ -123,7 +123,7 @@ config KSU_HEURISTIC_IN_TREE_BUILD
+ 	depends on KSU
+ 	default y
+ 	help
++	  Note: if youre building out-of-tree, configure by editing ksu.c #defines instead.
+-	  Note: if youre building out-of-tree, configure by editing core/init.c #defines instead.
+ 
+ config KPM
+     bool "Enable SukiSU KPM"
+@@ -133,7 +133,7 @@ config KPM
+       Enabling this option will activate the KPM feature of SukiSU.
+       This option is suitable for scenarios where you need to force KPM to be enabled.
+       but it may affect system stability.
++      KPM is only built on Linux 5.10 and newer. On older kernels this
+-      KPM is only built on Linux 3.10 and newer. On older kernels this
+       option is ignored and all KPM code is compiled out.
+     select KALLSYMS
+     select KALLSYMS_ALL
+diff --git a/kernel/Makefile b/kernel/Makefile
+index 5a4a61bcbabf3ea1f8015c473791b3477c1c8eca..db96d1a4183cf4cc3d2e862206b4686659432340 100644
+--- b/kernel/Makefile
++++ a/kernel/Makefile
+@@ -1,17 +1,274 @@
++# NOTE: unity build. single unit.
++
++obj-$(CONFIG_KSU) := kernelsu.o
++kernelsu-y := ksu.o
++
++CFLAGS_ksu.o += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
++CFLAGS_ksu.o += -I$(objtree)/security/selinux
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# Thin entry point for manual builds. The module itself (objects, flags,
+-# version stamping, compat probes) is described in Kbuild, which kbuild
+-# reads for both in-tree and M= builds.
+ 
+ KDIR := $(KDIR)
+ MDIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+ 
++$(info -- KDIR: $(KDIR))
++$(info -- MDIR: $(MDIR))
++
++REPO_OWNER  := shirkneko
++REPO_NAME   := SukiSU
++REPO_BRANCH := main
++
++VERSION_BASE    := 30000
++VERSION_OFFSET  := 996
++
++GIT_BIN  := /usr/bin/env PATH="$$PATH":/usr/bin:/usr/local/bin git
++CURL_BIN := /usr/bin/env PATH="$$PATH":/usr/bin:/usr/local/bin curl
++
++KSU_SRC := $(if $(filter $(srctree),$(src)),$(src),$(srctree)/$(src))
++KSU_SRC := $(if $(wildcard $(KSU_SRC)/../.git),$(KSU_SRC),$(MDIR))
++
++git_short_sha    = $(shell cd $(KSU_SRC) && $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null)
++# CI checks out a detached commit, where `rev-parse --abbrev-ref HEAD` reports
++# the literal "HEAD". Fall back to the ref the runner was triggered for, then to
++# any local/remote-tracking branch pointing at the checked-out commit.
++git_branch       = $(if $(strip $(KSU_BUILD_REF)),$(KSU_BUILD_REF),$(shell cd $(KSU_SRC) && b=$$($(GIT_BIN) rev-parse --abbrev-ref HEAD 2>/dev/null) || b=; if [ -z "$$b" ] || [ "$$b" = HEAD ]; then b=$${GITHUB_HEAD_REF:-$${GITHUB_REF_NAME:-$${CI_COMMIT_REF_NAME:-$${BRANCH_NAME:-}}}}; fi; if [ -z "$$b" ] || [ "$$b" = HEAD ]; then b=$$($(GIT_BIN) for-each-ref --points-at HEAD --format='%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null | sed 's|^origin/||' | grep -v '^HEAD$$' | head -n1); fi; printf '%s' "$${b:-unknown}"))
++git_commit_count = $(shell cd $(KSU_SRC) && { $(GIT_BIN) rev-list --count $(REPO_BRANCH) 2>/dev/null || $(GIT_BIN) rev-list --count origin/$(REPO_BRANCH) 2>/dev/null; })
++git_latest_tag   = $(shell cd $(KSU_SRC) && $(GIT_BIN) describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')
++
++$(shell cd $(KSU_SRC) 2>/dev/null && [ -f ../.git/shallow ] && $(GIT_BIN) fetch --unshallow 2>/dev/null)
++
++RELEASE_API_BASE := https://git.zako.shirkneko.top:20004/api/v1/repos/$(REPO_OWNER)/$(REPO_NAME)
++KSU_RELEASE_VER  := $(shell $(CURL_BIN) -s "$(RELEASE_API_BASE)/releases/latest" 2>/dev/null | grep -o '"tag_name":"[^"]*"' | head -1 | cut -d'"' -f4 | sed 's/^v//')
++RELEASE_COMMITS  := $(shell $(CURL_BIN) -s -D - -o /dev/null "$(RELEASE_API_BASE)/commits?sha=$(REPO_BRANCH)&limit=1" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\([0-9]*\).*/\1/p')
++LOCAL_COUNT     := $(if $(RELEASE_COMMITS),$(RELEASE_COMMITS),$(git_commit_count))
++KSU_VERSION     := $(if $(LOCAL_COUNT),$(shell expr $(VERSION_BASE) + $(LOCAL_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))
++VERSION_TAG     := $(or $(KSU_RELEASE_VER),$(git_latest_tag),3.0.0)
++KSU_VERSION_FULL := $(if $(call git_short_sha),v$(VERSION_TAG)-$(call git_short_sha)@$(call git_branch),v$(VERSION_TAG)-$(REPO_NAME)-unknown@unknown)
++$(info -- $(REPO_NAME) version: $(KSU_VERSION) [$(KSU_VERSION_FULL)])
++
++CFLAGS_ksu.o += -DKSU_VERSION=$(KSU_VERSION)
++CFLAGS_ksu.o += -DKSU_VERSION_FULL=\"$(KSU_VERSION_FULL)\"
++
++KERNEL_VERSION := $(VERSION).$(PATCHLEVEL)
++KERNEL_TYPE := Non-GKI
++# Check for GKI 2.0 (5.10+ or 6.x+)
++ifneq ($(shell test \( $(VERSION) -ge 5 -a $(PATCHLEVEL) -ge 10 \) -o $(VERSION) -ge 6; echo $$?),0)
++# Check for GKI 1.0 (5.4)
++ifeq ($(shell test $(VERSION)-$(PATCHLEVEL) = 5-4; echo $$?),0)
++KERNEL_TYPE := GKI 1.0
++endif
++else
++KERNEL_TYPE := GKI 2.0
++endif
++$(info -- KERNEL_VERSION: $(KERNEL_VERSION))
++$(info -- KERNEL_TYPE: $(KERNEL_TYPE))
++
++ifeq ($(CONFIG_KSU_SUSFS), y)
++$(info -- $(REPO_NAME): using SUSFS_INLINE_HOOK)
++else ifeq ($(CONFIG_KSU_HACK_ARM64_BRANCH_LINK), y)
++$(info -- $(REPO_NAME): using ARM64_BRANCH_LINK)
++else ifeq ($(CONFIG_KSU_TAMPER_SYSCALL_TABLE), y)
++$(info -- $(REPO_NAME): using TAMPER_SYSCALL_TABLE)
++else ifeq ($(CONFIG_KSU_KPROBES_KSUD), y)
++$(info -- $(REPO_NAME): using KPROBES_KSUD)
++else
++$(info -- $(REPO_NAME): using Unknown)
++endif
++
++# KPM is only built on 5.10+; older kernels compile it out regardless of
++# CONFIG_KPM (see KSU_CAN_USE_KPM in kernel_compat.h).
++ifeq ($(CONFIG_KPM), y)
++ifeq ($(KERNEL_TYPE), GKI 2.0)
++$(info -- KPM is enabled)
++else
++$(info -- KPM is disabled: requires Linux 5.10+)
++endif
++else
++$(info -- KPM is disabled)
++endif
++
++
++# compliant to last upstream kernel change as of 96770df
++
++KSU_PACKAGE_NAME := com.sukisu.nova
++KSU_EXPECTED_SIZE := 0x35c
++KSU_EXPECTED_HASH := 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
++
++$(info -- KernelSU Manager package name: $(KSU_PACKAGE_NAME))
++$(info -- KernelSU Manager signature size: $(KSU_EXPECTED_SIZE))
++$(info -- KernelSU Manager signature hash: $(KSU_EXPECTED_HASH))
++
++CFLAGS_ksu.o += -DKSU_PACKAGE_NAME=\"$(KSU_PACKAGE_NAME)\"
++CFLAGS_ksu.o += -DEXPECTED_SIZE=$(KSU_EXPECTED_SIZE)
++CFLAGS_ksu.o += -DEXPECTED_HASH=\"$(KSU_EXPECTED_HASH)\"
++
++ifeq ($(shell grep -q " current_sid(void)" $(srctree)/security/selinux/include/objsec.h; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_COMPAT_HAS_CURRENT_SID
++endif
++
++ifeq ($(shell grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_COMPAT_HAS_SELINUX_STATE
++endif
++
++# 5.10+ selinux_policy (and vendor backports): policy is an RCU protected
++# immutable object guarded by policy_mutex. Probe for the struct itself, not
++# for policy_mutex alone: a tree can carry one without the other.
++KSU_HAVE_SELINUX_POLICY_STRUCT := $(shell grep -q "struct selinux_policy {" $(srctree)/security/selinux/ss/services.h 2>/dev/null && echo y)
++ifeq ($(KSU_HAVE_SELINUX_POLICY_STRUCT),)
++KSU_HAVE_SELINUX_POLICY_STRUCT := $(shell grep -q "struct mutex policy_mutex" $(srctree)/security/selinux/include/security.h 2>/dev/null && echo y)
++endif
++ifeq ($(KSU_HAVE_SELINUX_POLICY_STRUCT),y)
++CFLAGS_ksu.o += -DKSU_COMPAT_HAS_SELINUX_POLICY_STRUCT
++endif
++
++# very old trees define policy_rwlock as a global symbol, so a direct extern
++# reference links. Stock trees keep it file static, see the kallsyms fallback.
++ifeq ($(shell grep -q "^DEFINE_RWLOCK(policy_rwlock);" $(srctree)/security/selinux/ss/services.c 2>/dev/null; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_COMPAT_HAS_EXPORTED_POLICY_RWLOCK
++endif
++
++ifeq ($(shell grep -q "^u32 latest_granting;" $(srctree)/security/selinux/ss/services.c 2>/dev/null; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_COMPAT_HAS_GLOBAL_LATEST_GRANTING
++endif
+-.PHONY: all clean
+ 
++# UL, look for iterate_dir on ‎fs/readdir.c
++ifeq ($(shell grep -q "^int iterate_dir" $(srctree)/fs/readdir.c 2>/dev/null; echo $$?),0)
++$(info -- KernelSU/compat: iterate_dir found!)
++CFLAGS_ksu.o += -DKSU_HAS_ITERATE_DIR
++endif
++
++ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_TYPE_VAL_TO_STRUCT
++endif
++
++# half-assed-backport from 5.1
++ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct_array;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
++CFLAGS_ksu.o += -DKSU_TYPE_VAL_TO_STRUCT_ARRAY
++endif
++
++# branch link hook vfs_statx, this newer version uses struct filename
++ifeq ($(shell grep "int vfs_statx" $(srctree)/fs/stat.c 2>/dev/null | grep -q "struct filename" 2>/dev/null; echo $$?),0)
++# $(info -- KernelSU/compat: vfs_statx has struct filename argument!)
++CFLAGS_ksu.o += -DKSU_HAS_VFS_STATX2
++endif
++
++# branch link hook, do_faccessat
++ifeq ($(shell grep "long do_faccessat" $(srctree)/fs/open.c 2>/dev/null | grep -q "flags" 2>/dev/null; echo $$?),0)
++# $(info -- KernelSU/compat: do_faccessat has flags argument!)
++CFLAGS_ksu.o += -DKSU_HAS_FACCESSAT2
++endif
++
++# UL, look for read_iter on f_op struct
++ifeq ($(shell grep -q "read_iter" $(srctree)/include/linux/fs.h 2>/dev/null; echo $$?),0)
++$(info -- KernelSU/compat: f_op->read_iter found!)
++CFLAGS_ksu.o += -DKSU_HAS_FOP_READ_ITER
++endif
++
++# KPM
++# Vendor backports may change these fields independently of LINUX_VERSION_CODE.
++# Inspect the actual target source header, not the host kernel or KMI label.
++ksu_netlink_cfg := $(shell sed -n '/struct netlink_kernel_cfg {/,/^};/p' $(srctree)/include/linux/netlink.h)
++ifneq ($(findstring cb_mutex,$(ksu_netlink_cfg)),)
++ccflags-y += -DKSU_NETLINK_CFG_HAS_CB_MUTEX=1
++endif
++ifneq ($(findstring compare,$(ksu_netlink_cfg)),)
++ccflags-y += -DKSU_NETLINK_CFG_HAS_COMPARE=1
++endif
++
++CFLAGS_ksu.o += $(call cc-option, -Wno-declaration-after-statement)
++CFLAGS_ksu.o += $(call cc-option, -Wno-implicit-function-declaration)
++CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
++CFLAGS_ksu.o += $(call cc-option, -Wno-strict-prototypes)
++CFLAGS_ksu.o += $(call cc-option, -Wno-int-conversion)
++CFLAGS_ksu.o += $(call cc-option, -Wno-int-to-pointer-cast)
++CFLAGS_ksu.o += $(call cc-option, -Wno-pointer-to-int-cast)
++CFLAGS_ksu.o += $(call cc-option, -Wno-unused-variable)
++CFLAGS_ksu.o += $(call cc-option, -Wno-unused-function)
++CFLAGS_ksu.o += $(call cc-option, -Wno-unused-label)
++CFLAGS_ksu.o += $(call cc-option, -Wno-format)
++CFLAGS_ksu.o += $(call cc-option, -Wno-macro-redefined)
++CFLAGS_ksu.o += $(call cc-option, -Wno-incompatible-pointer-types-discards-qualifiers)
++CFLAGS_ksu.o += $(call cc-option, -Wno-discarded-qualifiers)
++CFLAGS_ksu.o += $(call cc-option, -Wno-deprecated-octal-literals)
++CFLAGS_ksu.o += $(call cc-option, -Wno-constant-logical-operand)
++CFLAGS_ksu.o += $(call cc-option, -Wno-alloca)
++
++# dont be too strict
++CFLAGS_REMOVE_ksu.o += -Werror
++
++# so we can see stack use atleast, as we disable all stack safety here
++CFLAGS_ksu.o += $(call cc-option, -Wframe-larger-than=1024)
++
++# to make sure we can use builtins
++CFLAGS_REMOVE_ksu.o += -fno-builtin
++
++# Os to O2, we dont care for anything else. O3 vs O2 codegen on hotpath is same.
++ifeq ($(CONFIG_CC_OPTIMIZE_FOR_SIZE),y)
++CFLAGS_REMOVE_ksu.o += -Oz
++CFLAGS_REMOVE_ksu.o += -Os
++CFLAGS_ksu.o += -O2
++endif
++
++# attempt to enable gnu11 up to gnu2y
++# we skip gnu2x here due to its inconsistency
++CFLAGS_ksu.o += $(call cc-option, -std=gnu11)
++CFLAGS_ksu.o += $(call cc-option, -std=gnu17)
++CFLAGS_ksu.o += $(call cc-option, -std=gnu23)
++CFLAGS_ksu.o += $(call cc-option, -std=gnu2y)
++
++#ifeq ($(shell $(CC) -v 2>&1 | grep -q 'clang'; echo $$?),0)
++# $(info -- KernelSU/CC: clang!)
++#endif
++
++# always inline atomics
++# clang and gcc CAN try to drop a runtime C11 atomics detector
++# https://github.com/llvm/llvm-project/blob/main/llvm/test/CodeGen/AArch64/atomic-ops.ll
++# however this is problematic to us as those cannot be linked to the kernel (e.g. __aarch64_cas4_acq, __aarch64_cas4_rel)
++# so for LKM they just get plain ARMv8.0 atomics, not LSE / LSE2, even when the device is capable of LSE.
++ifeq ($(CONFIG_ARM64),y)
++CFLAGS_ksu.o += $(call cc-option, -mno-outline-atomics)
++endif
++
++# Optional: for LKM users, I recommend users to build it themselves with optimizations.
++# you can get optimized codegen especially around atomics.
++# hint: decode your own /proc/cpuinfo and check it here https://github.com/llvm/llvm-project/blob/main/llvm/lib/TargetParser/Host.cpp
++# comment it out and put your cpu / arch here
++# CFLAGS_ksu.o += -mcpu=cortex-a76 -mtune=cortex-a76
++
++ifneq ($(CONFIG_KSU_DEBUG),y)
++# strip, remove tracing / profiling
++# comment out if proper backtrace is needed
++CFLAGS_ksu.o += -g0 -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer
++CFLAGS_ksu.o += $(call cc-option, -momit-leaf-frame-pointer)
++
++# no profiling
++CFLAGS_REMOVE_ksu.o += $(CC_FLAGS_FTRACE)
++CFLAGS_REMOVE_ksu.o += -pg
++
++# no need for stack init
++CFLAGS_REMOVE_ksu.o += -ftrivial-auto-var-init=pattern
++CFLAGS_REMOVE_ksu.o += -ftrivial-auto-var-init=zero
++CFLAGS_REMOVE_ksu.o += -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang
++
++# if cflags can be macro'd, this will be called 'TRUST_ME'
++CFLAGS_ksu.o += -fno-stack-protector -fno-stack-check
++CFLAGS_REMOVE_ksu.o += -fsanitize=shadow-call-stack
++endif # CONFIG_KSU_DEBUG
++
++## For susfs stuff ##
++ifeq ($(shell test -e $(srctree)/fs/susfs.c; echo $$?),0)
++$(eval SUSFS_VERSION=$(shell cat $(srctree)/include/linux/susfs.h | grep -E '^#define SUSFS_VERSION' | cut -d' ' -f3 | sed 's/"//g'))
++$(info )
++$(info -- SUSFS_VERSION: $(SUSFS_VERSION))
++else
++$(info -- You have not integrated susfs in your kernel yet.)
++$(info -- Read: https://gitlab.com/simonpunk/susfs4ksu)
++ifeq ($(CONFIG_KSU_SUSFS),y)
++$(warning -- CONFIG_KSU_SUSFS is enabled but $(srctree)/fs/susfs.c does not exist, build will fail)
++endif
++endif
++
++# Native fallback targets matching the traditional out-of-tree build method
+ all:
+ 	$(MAKE) -C $(KDIR) M=$(MDIR) modules
+-
+ clean:
+ 	$(MAKE) -C $(KDIR) M=$(MDIR) clean
+ 
+diff --git a/kernel/compat/linux_hashtable.h b/kernel/external/linux_hashtable.h
+similarity index 100%
+rename to kernel/external/linux_hashtable.h
+rename from kernel/compat/linux_hashtable.h
+diff --git a/kernel/compat/linux_overflow.h b/kernel/external/linux_overflow.h
+similarity index 100%
+rename to kernel/external/linux_overflow.h
+rename from kernel/compat/linux_overflow.h
+diff --git a/kernel/core/boot.c b/kernel/core/boot.c
+deleted file mode 100644
+index 48caa087c4c1fd114eeb3cce13b29b62bc0a189d..0000000000000000000000000000000000000000
+--- b/kernel/core/boot.c
++++ /dev/null
+@@ -1,146 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-only
+-/*
+- * Boot-time feature registration and build information.
+- * Included by core/init.c; not a standalone translation unit.
+- */
+-// track backports and other quirks here
+-// ref: kernel_compat.h, Makefile
+-// yes looks nasty
+-#if defined(CONFIG_KSU_DEBUG)
+-	#define FEAT_1 " +debug"
+-#else
+-	#define FEAT_1 ""
+-#endif
+-#if defined(CONFIG_KSU_EXTRAS)
+-	#define FEAT_2 " +extras"
+-#else
+-	#define FEAT_2 ""
+-#endif
+-#if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
+-	#define FEAT_3 " +syscall_table_hook"
+-#else
+-	#define FEAT_3 ""
+-#endif
+-#if !defined(CONFIG_KSU_LSM_SECURITY_HOOKS)
+-	#define FEAT_4 " -lsm_hooks"
+-#else
+-	#define FEAT_4 ""
+-#endif
+-#if defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
+-	#define FEAT_5 " +arm64_branch_link"
+-#else
+-	#define FEAT_5 ""
+-#endif
+-#if defined(KSU_COMPAT_HAS_EXPORTED_POLICY_RWLOCK)
+-	#define FEAT_6 " +policy_rwlock"
+-#else
+-	#define FEAT_6 ""
+-#endif
+-#if defined(MODULE)
+-	#define FEAT_7 " +lkm"
+-#else
+-	#define FEAT_7 ""
+-#endif
+-#if defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
+-	#define FEAT_8 " +susfs_inline_hook"
+-#else
+-	#define FEAT_8 ""
+-#endif
+-
+-#define EXTRA_FEATURES FEAT_1 FEAT_2 FEAT_3 FEAT_4 FEAT_5 FEAT_6 FEAT_7 FEAT_8
+-
+-static inline void ksu_print_build_info(void)
+-{
+-	pr_info("Initialized on: %s (%s)%s\n", UTS_RELEASE, UTS_MACHINE, EXTRA_FEATURES);
+-
+-#if defined(__VERSION__) && defined(__STDC_VERSION__)
+-#if defined(__clang_version__)
+-	pr_info("Built with: Clang %d.%d.%d w/ stdc: %ld\n", __clang_major__, __clang_minor__, __clang_patchlevel__, __STDC_VERSION__);
+-#else
+-	pr_info("Built with: GCC %s w/ stdc: %ld\n", __VERSION__, __STDC_VERSION__);
+-#endif
+-#endif
+-
+-}
+-
+-static char *spoof_version = NULL;
+-static char *spoof_release = NULL;
+-
+-static int __init kernelsu_init(void)
+-{
+-	pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_PACKAGE_NAME "\n");
+-	ksu_print_build_info();
+-
+-#ifdef CONFIG_KSU_DEBUG
+-	pr_alert("*************************************************************");
+-	pr_alert("**     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **");
+-	pr_alert("**                                                         **");
+-	pr_alert("**         You are running KernelSU in DEBUG mode          **");
+-	pr_alert("**                                                         **");
+-	pr_alert("**     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **");
+-	pr_alert("*************************************************************");
+-#endif
+-	if (allow_shell)
+-		pr_alert("shell is allowed at init!");
+-
+-	ksu_cred = prepare_creds();
+-	if (!ksu_cred) {
+-		pr_err("prepare cred failed!\n");
+-		return -ENOSYS;
+-	}
+-
+-	if (spoof_release || spoof_version) {
+-        ksu_spoof_version(spoof_release, spoof_version);
+-    }
+-
+-#ifdef CONFIG_KSU_SUSFS
+-	// prepare susfs_extra_works and the sdcard monitor state before any
+-	// inline hook can reach us
+-	susfs_init();
+-#endif
+-
+-	// register features
+-	ksu_feature_init();
+-	ksu_extension_init();
+-	ksu_extension_register_all();
+-	ksu_sucompat_init();
+-	ksu_kernel_umount_init();
+-	ksu_mount_hide_init();
+-	ksu_sulog_init();
+-#ifdef CONFIG_KSU_FEATURE_ADBROOT
+-	ksu_adb_root_init();
+-#endif
+-	ksu_selinux_hide_init();
+-	ksu_avc_spoof_init();
+-	ksu_shell_su_adb_only_init();
+-
+-	ksu_supercalls_init();
+-
+-	ksu_allowlist_init();
+-	// dynamic manager must be loaded before throne tracker, as throne tracker may depend on it
+-	ksu_dynamic_manager_load();
+-	ksu_sig_fallback_init();
+-	ksu_throne_tracker_init();
+-	ksu_ksud_init();
+-	ksu_file_wrapper_init();
+-	ksu_preinit_init();
+-
+-#ifdef CONFIG_KSU_TAMPER_SYSCALL_TABLE
+-	ksu_syscall_table_hook_init();
+-#endif
+-
+-#ifdef CONFIG_KSU_HACK_ARM64_BRANCH_LINK
+-	ksu_branch_link_patch_init();
+-#endif
+-
+-#ifdef KSU_CAN_USE_MODULE_BLACKLIST
+-	ksu_module_blacklist_init(); // Block modules early, before vendor modules are loaded in second stage.
+-#endif
+-
+-	ksu_lsm_hook_init();
+-	return 0;
+-}
+-
+-#if !defined(MODULE)
+-device_initcall(kernelsu_init);
+-#endif
+diff --git a/kernel/core/init.c b/kernel/core/init.c
+deleted file mode 100644
+index 7e5803d439ee00c8e22caaa1a67c776c9b09e86c..0000000000000000000000000000000000000000
+--- b/kernel/core/init.c
++++ /dev/null
+@@ -1,36 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-only
+-/*
+- * KernelSU entry point.
+- *
+- * This is the module's only translation unit. core/unity.h includes every
+- * .c fragment in build order, core/boot.c registers the features, and
+- * core/module.c carries the LKM entry plus the module metadata.
+- * See INTERNAL.md for the tree layout and the unity-build rules.
+- */
+-
+-#ifdef MODULE
+-#ifndef CONFIG_ARM64
+-#error "LKM is only supported on ARM64!"
+-#endif
+-
+-// for OOT builds like on ddk, just enable everything
+-#ifndef CONFIG_KSU_HEURISTIC_IN_TREE_BUILD
+-	// #define LSM_USES_BRANCH_LINK 1
+-	#define CONFIG_KSU_LSM_SECURITY_HOOKS 1
+-	#define CONFIG_KSU_HACK_ARM64_BRANCH_LINK 1
+-	#define CONFIG_KSU_FEATURE_ADBROOT 1
+-	#define CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED 1
+-#endif // CONFIG_KSU_HEURISTIC_IN_TREE_BUILD
+-
+-// for in-tree, this has to be detected
+-#ifndef CONFIG_KALLSYMS_ALL
+-#error "LKM requires KALLSYMS_ALL!"
+-#endif
+-#endif // MODULE
+-
+-#include "include/prelude.h"
+-
+-#include "unity.h"
+-
+-#include "boot.c"
+-#include "module.c"
+diff --git a/kernel/core/module.c b/kernel/core/module.c
+deleted file mode 100644
+index 5e34b352152b5262c62148bfb01aa0c4fdb8f6bd..0000000000000000000000000000000000000000
+--- b/kernel/core/module.c
++++ /dev/null
+@@ -1,73 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-only
+-/*
+- * LKM entry and module metadata.
+- * Included by core/init.c; the built-in path compiles only the metadata.
+- */
+-
+-#ifdef MODULE
+-
+-#ifndef CONFIG_KSU_SHELL_HAS_SU_ALWAYS
+-/**
+- * as per tiann/KernelSU ca2799c, lkm is allowed to flip this param post-compile.
+- * however this is also offerred to be overriden by a kconfig. so if kconfig is
+- * enabled, we must compile-out this option.
+- *
+- */
+-module_param(allow_shell, bool, 0);
+-#endif
+-
+-module_param(spoof_release, charp, 0);
+-module_param(spoof_version, charp, 0);
+-
+-static int __init kernelsu_lkm_init(void)
+-{
+-	kernelsu_init();
+-
+-	// list_del(&THIS_MODULE->list);
+-	kobject_del(&THIS_MODULE->mkobj.kobj); // tiann/KernelSU fefb02e
+-
+-	if (current->pid == 1)
+-		return 0;
+-
+-	ksu_late_loaded = true;
+-
+-	stop_init_rc_hook();
+-	apply_kernelsu_rules();
+-	cache_sid();
+-	setup_ksu_cred();
+-	escape_to_root_forced();
+-
+-	track_throne(false);
+-	on_post_fs_data();
+-	on_boot_completed();
+-
+-	ksu_feature_apply_forced();
+-	kthread_run(ksu_disable_preinit_branch, nullptr, "kthread");
+-
+-	if (!!getenforce())
+-		return 0;
+-	pr_info("Permissive SELinux, enforcing\n");
+-	setenforce(true);
+-
+-	return 0;
+-}
+-
+-static void __exit kernelsu_lkm_exit(void)
+-{
+-	__builtin_trap();
+-	__builtin_unreachable();
+-}
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+-MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
+-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+-#endif
+-
+-module_init(kernelsu_lkm_init);
+-module_exit(kernelsu_lkm_exit);
+-#endif // MODULE
+-
+-MODULE_LICENSE("GPL");
+-MODULE_AUTHOR("weishu");
+-MODULE_DESCRIPTION("Android KernelSU");
+diff --git a/kernel/core/unity.h b/kernel/core/unity.h
+deleted file mode 100644
+index 049751df8a73171403bcb1aad3f0697ab434424b..0000000000000000000000000000000000000000
+--- b/kernel/core/unity.h
++++ /dev/null
+@@ -1,221 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-only
+-/*
+- * Unity-build manifest for the single KernelSU translation unit.
+- *
+- * Every header and source below is included into core/init.c, in this order.
+- * The .c files are fragments of one translation unit, not standalone objects:
+- * never add them to the Makefile on their own. Includes are written relative
+- * to kernel/, which Kbuild puts on the include path.
+- *
+- * Order matters. Declarations must precede their users because there are no
+- * forward declarations across fragments.
+- */
+-#ifndef __KSU_H_CORE_UNITY
+-#define __KSU_H_CORE_UNITY
+-
+-// selinux includes
+-#include "avc_ss.h"
+-#include "objsec.h"
+-#include "ss/services.h"
+-#include "ss/symtab.h"
+-#include "xfrm.h"
+-#ifndef KSU_COMPAT_USE_SELINUX_STATE
+-#include "avc.h"
+-#endif
+-
+-// uapi
+-#include "include/uapi/app_profile.h"
+-#include "include/uapi/feature.h"
+-#include "include/uapi/selinux.h"
+-#include "include/uapi/supercall.h"
+-#include "include/uapi/sulog.h"
+-#include "include/uapi/manager.h"
+-#include "include/uapi/extension.h"
+-
+-// includes
+-#include "include/arch.h"
+-#include "include/klog.h"
+-#include "include/ksu.h"
+-
+-// kernel compat
+-#include "kernel_compat.h"
+-#include "include/util.h"
+-
+-#include "policy/app_profile.h"
+-#include "policy/allowlist.h"
+-#include "policy/feature.h"
+-#include "manager/apk_sign.h"
+-#include "manager/manager_identity.h"
+-#include "manager/throne_tracker.h"
+-#include "supercall/internal.h"
+-#include "supercall/supercall.h"
+-#include "infra/su_mount_ns.h"
+-#include "infra/file_wrapper.h"
+-#include "infra/event_queue.h"
+-#include "feature/adb_root.h"
+-#include "feature/kernel_umount.h"
+-#include "feature/selinux_hide.h"
+-#include "feature/shell_su_adb_only.h"
+-#include "feature/sucompat.h"
+-#include "feature/sulog.h"
+-#include "preinit/preinit.h"
+-#include "runtime/ksud_boot.h"
+-#include "runtime/ksud.h"
+-#include "sulog/event.h"
+-#include "sulog/fd.h"
+-
+-#include "selinux/selinux.h"
+-#include "selinux/sepolicy.h"
+-
+-#ifdef CONFIG_KSU_DISABLE_32BIT_HOOKS
+-#undef CONFIG_COMPAT
+-#endif
+-
+-// syscall table defs and patcher
+-#include "hook/syscall_table.h"
+-#include "hook/vmap_patch.h"
+-
+-#ifdef CONFIG_KALLSYMS
+-#include "external/chibihash64.h"
+-#include "infra/kallsyms.h"
+-#else
+-#define find_kernel_symbol_exact(...) ({ 0x0; })
+-#define ksu_lookup_kernel_symbols(...) ({ -ENOSYS; })
+-/* Built-in kernels may not have CONFIG_KALLSYMS at all (3.10 devices
+- * often ship with it disabled).  Keep the generic symbol-lookup users
+- * linkable; the few paths that can work without kallsyms resolve the
+- * symbols directly instead (see selinux/rules.c). */
+-#define kallsyms_lookup_retry(name, ...) ((uintptr_t)0)
+-#endif
+-
+-#ifdef CONFIG_ARM64
+-#include "hook/arm64/branch_patch.h"
+-#include "hook/arm64/syscall_table_mirror.h"
+-#include "hook/arm64/tiny_trampoline.h"
+-#endif
+-
+-#ifdef CONFIG_KPROBES
+-#include "hook/kprobes.h"
+-#endif
+-
+-#include "feature/avc_audit.h"
+-#include "sulog/ring.h"
+-#include "supercall/toolkit.h"
+-
+-#ifdef CONFIG_KSU_HOSTSREDIRECT
+-#include "feature/hosts_redirect.h"
+-#endif
+-
+-#include "extension/extension.h"
+-#include "extension/cpu_spoof.h"
+-#include "extension/umount_paths.h"
+-#include "extension/dynamic_manager.h"
+-#ifdef KSU_CAN_USE_KPM
+-#include "extension/kpm.h"
+-#include "extension/kpm/kpm.h"
+-#include "extension/kpm/compact.h"
+-#include "extension/kpm/super_access.h"
+-#endif
+-#include "extension/dynamic_sig_fallback.h"
+-#include "extension/susfs_extension.h"
+-#include "extension/version_spoof.h"
+-#include "feature/uts_spoof.h"
+-#include "feature/mount_hide.h"
+-#include "feature/avc_spoof.h"
+-
+-// unity build
+-#include "extension/extension.c"
+-#include "extension/cpu_spoof.c"
+-#include "extension/umount_paths.c"
+-#include "extension/dynamic_manager.c"
+-#ifdef KSU_CAN_USE_KPM
+-#include "extension/kpm.c"
+-#include "extension/kpm/kpm.c"
+-#include "extension/kpm/compact.c"
+-#include "extension/kpm/super_access.c"
+-#endif
+-#include "extension/dynamic_sig_fallback.c"
+-#include "extension/susfs_extension.c"
+-#include "extension/version_spoof.c"
+-#include "feature/avc_spoof.c"
+-#include "feature/uts_spoof.c"
+-#include "feature/mount_hide.c"
+-
+-#include "policy/allowlist.c"
+-#include "policy/app_profile.c"
+-#include "policy/feature.c"
+-#include "manager/apk_sign.c"
+-#include "manager/pkg_observer.c"
+-#include "manager/throne_tracker.c"
+-
+-#include "supercall/perm.c"
+-#include "supercall/dispatch.c"
+-#include "supercall/supercall.c"
+-
+-#include "infra/su_mount_ns.c"
+-#include "infra/file_wrapper.c"
+-#include "infra/event_queue.c"
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0) && defined(CONFIG_KALLSYMS_ALL) && defined(CONFIG_MODULES)
+-#define KSU_CAN_USE_MODULE_BLACKLIST
+-#include "feature/module_blacklist.h"
+-#include "feature/module_blacklist.c"
+-#endif
+-
+-#ifndef KSU_NO_PREINIT
+-#include "preinit/runner/runner_xxd.h"
+-#include "preinit/preinit.c"
+-#endif
+-
+-#include "feature/adb_root.c"
+-#include "feature/kernel_umount.c"
+-#if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+-#include "feature/selinux_hide_arm64.c"
+-#endif
+-#include "feature/selinux_hide.c"
+-#ifdef CONFIG_KSU_SUSFS
+-#include "feature/selinux_hide_susfs.c"
+-#endif
+-#include "feature/shell_su_adb_only.c"
+-#include "feature/sucompat.c"
+-#include "feature/sulog.c"
+-#include "runtime/boot_event.c"
+-#include "runtime/ksud_integration.c"
+-
+-#include "sulog/event.c"
+-#include "sulog/fd.c"
+-
+-#include "hook/setuid_hook.c"
+-
+-#ifdef CONFIG_KSU_LSM_SECURITY_HOOKS
+-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0) || defined(LSM_USES_BRANCH_LINK)
+-	#include "hook/lsm/static.c"
+-	#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0)
+-	#include "hook/lsm/list.c"
+-	#else
+-	#include "hook/lsm/ultralegacy.c"
+-	#endif
+-#else
+-	#include "hook/lsm/manual.c"
+-#endif
+-
+-#include "selinux/selinux.c"
+-#include "selinux/sepolicy.c"
+-#include "selinux/rules.c"
+-
+-#ifdef CONFIG_KSU_TAMPER_SYSCALL_TABLE
+-#ifdef CONFIG_ARM64
+-	#include "hook/arm64/syscall_table.c"
+-#elif defined(CONFIG_ARM)
+-	#include "hook/arm/syscall_table.c"
+-#endif
+-#endif /* CONFIG_KSU_TAMPER_SYSCALL_TABLE */
+-
+-#ifdef CONFIG_KSU_HACK_ARM64_BRANCH_LINK
+-#undef syscall_table_sucompat_enable
+-#undef syscall_table_sucompat_disable
+-#include "hook/arm64/syscall_table.c"
+-#include "hook/arm64/branch_link.c"
+-#endif
+-
+-#endif // __KSU_H_CORE_UNITY
+diff --git a/kernel/extension/cpu_spoof.c b/kernel/extension/cpu_spoof.c
+index d13e482639c22f92f4d072a8c023e709bc5fcf06..2d179ec20639141755ed76ad2ac76a9eb4fb33d2 100644
+--- b/kernel/extension/cpu_spoof.c
++++ a/kernel/extension/cpu_spoof.c
+@@ -22,8 +22,28 @@
+  * is rejected with a dmesg warning and clears the forced-pending bit.
+  * The default force semantics are not obvious (per-device MIDR).
+  */
++#include <linux/kernel.h>
++#include <linux/types.h>
++#include <linux/cpumask.h>
++#include <linux/percpu.h>
++#include <linux/jiffies.h>
++#include <linux/delay.h>
++#include <linux/clocksource.h>
++#include <linux/errno.h>
++#include <linux/uaccess.h>
++#include <linux/version.h>
++
+ 
+ #if defined(CONFIG_ARM64) || defined(__aarch64__)
++#include <asm/cputype.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
++#include <asm/cpu.h>
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
++#include <asm/cpufeature.h>
++#include <vdso/datapage.h>
++#include <vdso/clocksource.h>
++#endif
+ 
+ #ifndef MIDR_PARTNUM_SHIFT
+ #define MIDR_PARTNUM_SHIFT 4
+diff --git a/kernel/extension/dynamic_manager.c b/kernel/extension/dynamic_manager.c
+index 9f58f1430dff37b8e3faaa6c6b78559460eb08cd..743774fd564818306216d2c618b870511bd4ddbe 100644
+--- b/kernel/extension/dynamic_manager.c
++++ a/kernel/extension/dynamic_manager.c
+@@ -15,16 +15,20 @@
+  * on_post_fs_data once /data is mounted). The read runs on ksu_cred so it does
+  * not depend on which context happened to trigger the call.
+  */
++#include <linux/ctype.h>
++#include <linux/cred.h>
++#include <linux/fs.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++#include <linux/errno.h>
++#include <linux/kernel.h>
+ 
+ #define DYNAMIC_MANAGER_FILE "/data/adb/ksu/.dynamic_managers"
+ #define DYNAMIC_MANAGER_MAGIC 0x4d534b44
+ #define DYNAMIC_MANAGER_VERSION 1
++#define DYNAMIC_MANAGER_MAX_CERT_SIZE 1024
+-/*
+- * Registration and verification must agree on the certificate ceiling,
+- * otherwise an entry can be accepted here and then never verify because
+- * check_block() refuses to read its certificate.
+- */
+-#define DYNAMIC_MANAGER_MAX_CERT_SIZE KSU_APK_CERT_MAX_SIZE
+ 
+ struct dynamic_manager_state {
+ 	__u32 magic;
+diff --git a/kernel/extension/dynamic_manager.h b/kernel/extension/dynamic_manager.h
+index 3e4b1cd9f0bf082ef22f071ce8d76ca4747d41fb..0d1ba7d84161aeaab02c3c0d5fed8290a94847c9 100644
+--- b/kernel/extension/dynamic_manager.h
++++ a/kernel/extension/dynamic_manager.h
+@@ -2,6 +2,10 @@
+ #ifndef __KSU_H_EXTENSION_DYNAMIC_MANAGER
+ #define __KSU_H_EXTENSION_DYNAMIC_MANAGER
+ 
++#include <linux/errno.h>
++#include <linux/types.h>
++#include <linux/mutex.h>
++#include <linux/spinlock.h>
+ 
+ /*
+  * Dynamic manager extension.
+diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
+index 6c673a8b6117a6a56d66fc84032ce3ae3ba44eef..50f3c4a8005036acebd0068d7b163a5df9c43b27 100644
+--- b/kernel/extension/dynamic_sig_fallback.c
++++ a/kernel/extension/dynamic_sig_fallback.c
+@@ -20,6 +20,16 @@
+  * that is not on the real data partition. Mirrors the identical check in
+  * throne_tracker.c's search_manager().
+  */
++#include <linux/dcache.h>
++#include <linux/err.h>
++#include <linux/fs.h>
++#include <linux/list.h>
++#include <linux/module.h>
++#include <linux/namei.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/types.h>
++#include <linux/version.h>
+ 
+ #define DATA_PATH_LEN 384 // 384 is enough for /data/app/<package>/base.apk
+ 
+diff --git a/kernel/extension/dynamic_sig_fallback.h b/kernel/extension/dynamic_sig_fallback.h
+index e478acc8ff3df0a7feb668b105a464c86c8a8724..aaf00b0f8f4017881b360c3efb8ffe6ccd0f9417 100644
+--- b/kernel/extension/dynamic_sig_fallback.h
++++ a/kernel/extension/dynamic_sig_fallback.h
+@@ -2,6 +2,13 @@
+ #ifndef __KSU_H_DYNAMIC_SIG_FALLBACK
+ #define __KSU_H_DYNAMIC_SIG_FALLBACK
+ 
++#include <linux/compiler.h>
++#include <linux/init.h>
++#include <linux/list.h>
++#ifdef KSU_CAN_USE_JUMP_LABEL
++#include <linux/static_key.h>
++#endif
++
+ typedef bool (*ksu_sig_fallback_fn)(struct list_head *uid_data);
+ 
+ #ifdef KSU_CAN_USE_JUMP_LABEL
+diff --git a/kernel/extension/extension.c b/kernel/extension/extension.c
+index d5d1d3bb0eff7ed0106e9fc20e582bf38b71471e..f13e8b4cc9072870c94bc4e648eb3ec56b876336 100644
+--- b/kernel/extension/extension.c
++++ a/kernel/extension/extension.c
+@@ -10,6 +10,13 @@
+  *
+  * See kernel/extension/extension.h for the broader design.
+  */
++#include <linux/bitmap.h>
++#include <linux/errno.h>
++#include <linux/kernel.h>
++#include <linux/moduleparam.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include <linux/types.h>
+ 
+ static const struct ksu_extension_handler *extension_handlers[KSU_EXTENSION_MAX];
+ 
+@@ -508,7 +515,7 @@ void __init ksu_extension_init(void)
+ void __init ksu_extension_register_all(void)
+ {
+     /*
++     * KPM is only built on 5.10+; on older kernels its headers and
+-     * KPM is built on 3.10+; on older kernels its headers and
+      * unity-included sources are not compiled at all, so no handler
+      * exists and userspace sees it as unsupported. CPU spoof is built
+      * on every supported kernel (3.4+).
+diff --git a/kernel/extension/extension.h b/kernel/extension/extension.h
+index f75f4a7380585b233a74277649c90458dd25c323..f3d5ce977f03af2ca744bf43a12da7c5a5f0b329 100644
+--- b/kernel/extension/extension.h
++++ a/kernel/extension/extension.h
+@@ -2,6 +2,9 @@
+ #ifndef __KSU_H_EXTENSION
+ #define __KSU_H_EXTENSION
+ 
++#include <linux/types.h>
++#include <linux/mutex.h>
++#include <linux/errno.h>
+ 
+ /*
+  * An extension is a KernelSU subsystem richer than a single bit. Each
+diff --git a/kernel/extension/kpm.c b/kernel/extension/kpm.c
+index 7f8f79a3f2e62207c300057e5f742e11cea5791b..99ed6b540982002a961dd746c81274dae036ec61 100644
+--- b/kernel/extension/kpm.c
++++ a/kernel/extension/kpm.c
+@@ -43,7 +43,11 @@
+  *
+  * The userspace ioctl entry point (ksu_extension_kpm_io) is unchanged.
+  */
++#include <linux/errno.h>
++#include <linux/kernel.h>
++#include <linux/uaccess.h>
+ 
++#include "kpm/kpm.h"
+ #include "kpm/bridge.h"
+ 
+ int ksu_extension_kpm_get(u32 id, u64 *value)
+diff --git a/kernel/extension/kpm.h b/kernel/extension/kpm.h
+index 6dedabc249640a069472920a325fd4f680528cab..226434c8372bb42a8d5c7aec34cbc74f9bd298f7 100644
+--- b/kernel/extension/kpm.h
++++ a/kernel/extension/kpm.h
+@@ -4,7 +4,7 @@
+ 
+ /* KPM extension glue (extension/kpm.c). Sticky state + io passthrough
+  * to the actual KPM control surface (extension/kpm/kpm.c). Built
++ * unconditionally on 5.10+ so extension/extension.c can reference the
+- * unconditionally on 3.10+ so extension/extension.c can reference the
+  * symbols regardless of CONFIG_KPM. On older kernels the whole KPM
+  * subsystem is compiled out and these symbols do not exist. */
+ int ksu_extension_kpm_get(u32 id, u64 *value);
+diff --git a/kernel/extension/kpm/compact.c b/kernel/extension/kpm/compact.c
+index 423ad7552ff32ef9455353c8f53541a5fd9fef64..6eab7dc899e96932567e390738ba73b2e8a45f99 100644
+--- b/kernel/extension/kpm/compact.c
++++ a/kernel/extension/kpm/compact.c
+@@ -1,3 +1,33 @@
++#include <linux/export.h>
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/fs.h>
++#include <linux/kernfs.h>
++#include <linux/file.h>
++#include <linux/slab.h>
++#include <linux/vmalloc.h>
++#include <linux/uaccess.h>
++#include <linux/elf.h>
++#include <linux/kallsyms.h>
++#include <linux/version.h>
++#include <linux/list.h>
++#include <linux/spinlock.h>
++#include <linux/rcupdate.h>
++#include <asm/elf.h>
++#include <linux/vmalloc.h>
++#include <linux/mm.h>
++#include <linux/string.h>
++#include <asm/cacheflush.h>
++#include <linux/module.h>
++#include <linux/vmalloc.h>
++#include <linux/set_memory.h>
++#include <linux/version.h>
++#include <linux/export.h>
++#include <linux/slab.h>
++
++#include "kpm.h"
++#include "compact.h"
++
+ static int sukisu_is_su_allow_uid(uid_t uid)
+ {
+ 	return ksu_is_allow_uid_for_current(uid) ? 1 : 0;
+diff --git a/kernel/extension/kpm/kpm.c b/kernel/extension/kpm/kpm.c
+index 88facaefe20a2af447703c7522f381cb146c6e9d..cf154cc6161ebd5d387272b5e6c3c64c0850e509 100644
+--- b/kernel/extension/kpm/kpm.c
++++ a/kernel/extension/kpm/kpm.c
+@@ -2,6 +2,15 @@
+ /* Both built-in and LKM modes use the same KernelPatch kernel-only bridge.
+  * The public extension ioctl and ksu_kpm_cmd layout are unchanged.
+  */
++#include <linux/errno.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++#include <linux/kernel.h>
++#ifdef CONFIG_ARM64
++#include <asm/ptrace.h>
++#endif
++#include "kpm.h"
+ #include "bridge.h"
+ 
+ #define KPM_NAME_LEN 32
+@@ -24,9 +33,6 @@ long __nocfi sukisu_kpm_bridge(unsigned long op, unsigned long a1, unsigned long
+         fn = (handler_t)find_kernel_symbol_exact("__arm64_sys_truncate");
+         if (!fn) fn = (handler_t)find_kernel_symbol_exact("__arm64_sys_truncate.cfi_jt");
+         if (!fn) fn = (handler_t)find_kernel_symbol_exact("__arm64_sys_truncate.cfi");
+-        /* 3.10 - 4.16 arm64 still exports the plain sys_* entry. */
+-        if (!fn) fn = (handler_t)find_kernel_symbol_exact("sys_truncate");
+-        if (!fn) fn = (handler_t)find_kernel_symbol_exact("SyS_truncate");
+         if (!fn) return -EOPNOTSUPP;
+         WRITE_ONCE(handler, fn);
+     }
+diff --git a/kernel/extension/kpm/super_access.c b/kernel/extension/kpm/super_access.c
+index fc9cd0d25cef0f00ef0d905dac3b3fbf8a9682d4..6cd970779071651b90f19892b3d89dd8f7cbcc7b 100644
+--- b/kernel/extension/kpm/super_access.c
++++ a/kernel/extension/kpm/super_access.c
+@@ -1,3 +1,40 @@
++#include <linux/export.h>
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/fs.h>
++#include <linux/kernfs.h>
++#include <linux/file.h>
++#include <linux/slab.h>
++#include <linux/vmalloc.h>
++#include <linux/uaccess.h>
++#include <linux/elf.h>
++#include <linux/kallsyms.h>
++#include <linux/version.h>
++#include <linux/list.h>
++#include <linux/spinlock.h>
++#include <linux/rcupdate.h>
++#include <asm/elf.h>
++#include <linux/vmalloc.h>
++#include <linux/mm.h>
++#include <linux/string.h>
++#include <asm/cacheflush.h>
++#include <linux/module.h>
++#include <linux/vmalloc.h>
++#include <linux/set_memory.h>
++#include <linux/version.h>
++#include <linux/export.h>
++#include <linux/slab.h>
++#include <linux/types.h>
++#include <linux/stddef.h>
++#include <linux/mount.h>
++#include <linux/kprobes.h>
++#include <linux/mm_types.h>
++#include <linux/netlink.h>
++#include <linux/sched.h>
++#include <../fs/mount.h>
++#include "kpm.h"
++#include "compact.h"
++
+ struct DynamicStructMember {
+     const char *name;
+     size_t size;
+@@ -46,17 +83,13 @@ DEFINE_MEMBER(vfsmount, mnt_flags)
+ DYNAMIC_STRUCT_END(vfsmount)
+ 
+ DYNAMIC_STRUCT_BEGIN(mnt_namespace)
+-#ifdef KSU_MNT_NS_HAS_NS
+ DEFINE_MEMBER(mnt_namespace, ns)
+-#endif
+ DEFINE_MEMBER(mnt_namespace, root)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
+-#ifdef KSU_MNT_NS_HAS_SEQ
+ DEFINE_MEMBER(mnt_namespace, seq)
+ #endif
+-#ifdef KSU_MNT_NS_HAS_MOUNTS
+ DEFINE_MEMBER(mnt_namespace, mounts)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
+-#endif
+-#ifdef KSU_MNT_NS_HAS_COUNT
+ DEFINE_MEMBER(mnt_namespace, count)
+ #endif
+ DYNAMIC_STRUCT_END(mnt_namespace)
+@@ -68,7 +101,7 @@ DEFINE_MEMBER(kprobe, symbol_name)
+ DEFINE_MEMBER(kprobe, offset)
+ DEFINE_MEMBER(kprobe, pre_handler)
+ DEFINE_MEMBER(kprobe, post_handler)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
+-#ifdef KSU_KPROBE_HAS_FAULT_HANDLER
+ DEFINE_MEMBER(kprobe, fault_handler)
+ #endif
+ DEFINE_MEMBER(kprobe, flags)
+@@ -92,9 +125,7 @@ DYNAMIC_STRUCT_END(vm_area_struct)
+ DYNAMIC_STRUCT_BEGIN(vm_operations_struct)
+ DEFINE_MEMBER(vm_operations_struct, open)
+ DEFINE_MEMBER(vm_operations_struct, close)
+-#ifdef KSU_VM_OPS_HAS_NAME
+ DEFINE_MEMBER(vm_operations_struct, name)
+-#endif
+ DEFINE_MEMBER(vm_operations_struct, access)
+ DYNAMIC_STRUCT_END(vm_operations_struct)
+ 
+@@ -106,9 +137,7 @@ DEFINE_MEMBER(netlink_kernel_cfg, input)
+ DEFINE_MEMBER(netlink_kernel_cfg, cb_mutex)
+ #endif
+ DEFINE_MEMBER(netlink_kernel_cfg, bind)
+-#ifdef KSU_NETLINK_CFG_HAS_UNBIND
+ DEFINE_MEMBER(netlink_kernel_cfg, unbind)
+-#endif
+ #ifdef KSU_NETLINK_CFG_HAS_COMPARE
+ DEFINE_MEMBER(netlink_kernel_cfg, compare)
+ #endif
+@@ -124,23 +153,16 @@ DEFINE_MEMBER(task_struct, parent)
+ DEFINE_MEMBER(task_struct, group_leader)
+ DEFINE_MEMBER(task_struct, mm)
+ DEFINE_MEMBER(task_struct, active_mm)
+-#ifdef KSU_TASK_HAS_THREAD_PID
+ DEFINE_MEMBER(task_struct, thread_pid)
+-#else
+-/* 3.10 - 4.14 keep the PIDTYPE pid links in task_struct::pids. */
+-DEFINE_MEMBER(task_struct, pids)
+-#endif
+ DEFINE_MEMBER(task_struct, files)
+-#ifdef KSU_TASK_HAS_SECCOMP
+ DEFINE_MEMBER(task_struct, seccomp)
+-#endif
+ #ifdef CONFIG_THREAD_INFO_IN_TASK
+ DEFINE_MEMBER(task_struct, thread_info)
+ #endif
+ #ifdef CONFIG_CGROUPS
+ DEFINE_MEMBER(task_struct, cgroups)
+ #endif
++#ifdef CONFIG_SECURITY
+-#ifdef KSU_TASK_HAS_SECURITY
+ DEFINE_MEMBER(task_struct, security)
+ #endif
+ DEFINE_MEMBER(task_struct, thread)
+diff --git a/kernel/extension/kpm/super_access.h b/kernel/extension/kpm/super_access.h
+index 4194f8c732c84b6d27f96d48b37ee8fe68965167..77d42856428973c86f83d9d873213c58673ff723 100644
+--- b/kernel/extension/kpm/super_access.h
++++ a/kernel/extension/kpm/super_access.h
+@@ -1,6 +1,11 @@
+ #ifndef __SUKISU_SUPER_ACCESS_H
+ #define __SUKISU_SUPER_ACCESS_H
+ 
++#include <linux/types.h>
++#include <linux/stddef.h>
++#include "kpm.h"
++#include "compact.h"
++
+ extern int sukisu_super_find_struct(const char *struct_name, size_t *out_size,
+ 									int *out_members);
+ extern int sukisu_super_access(const char *struct_name, const char *member_name,
+diff --git a/kernel/extension/susfs_extension.h b/kernel/extension/susfs_extension.h
+index 970e022b86357f2e1b8b6624533787f4f6dfccaf..3df6136c5b070abec7f28bb06383552ef9739424 100644
+--- b/kernel/extension/susfs_extension.h
++++ a/kernel/extension/susfs_extension.h
+@@ -15,6 +15,7 @@
+ #ifndef __KSU_H_EXTENSION_SUSFS
+ #define __KSU_H_EXTENSION_SUSFS
+ 
++#include <linux/types.h>
+ 
+ int ksu_extension_susfs_get(u32 extension_id, u64 *value);
+ int ksu_extension_susfs_set(u32 extension_id, u64 value);
+diff --git a/kernel/extension/umount_paths.c b/kernel/extension/umount_paths.c
+index 9d1c6a395c6e25bd85e3a3a0d6c643cb698a9a06..0b749e4f24d8c874e7d67da552e85b8b7df9859c 100644
+--- b/kernel/extension/umount_paths.c
++++ a/kernel/extension/umount_paths.c
+@@ -18,6 +18,15 @@
+  * even when the inner .arg was a real user address that was already
+  * frozen into the cmd struct).
+  */
++#include <linux/errno.h>
++#include <linux/kernel.h>
++#include <linux/uaccess.h>
++#include <linux/mm.h>
++#include <linux/slab.h>
++#include <linux/vmalloc.h>
++#include <linux/fs.h>
++#include <linux/list.h>
++#include <linux/sched.h>
+ 
+ struct list_head mount_list = LIST_HEAD_INIT(mount_list);
+ DECLARE_RWSEM(mount_list_lock);
+diff --git a/kernel/extension/version_spoof.c b/kernel/extension/version_spoof.c
+index 635d7445b5618cd16c59ad358dc01c1105b00c47..60a3240d4334dec5bfdff43f027f6f9a0f0dca2b 100644
+--- b/kernel/extension/version_spoof.c
++++ a/kernel/extension/version_spoof.c
+@@ -6,6 +6,12 @@
+  * constants. They affect the public GET_INFO / GET_FULL_VERSION responses,
+  * and therefore can make a Manager misjudge kernel compatibility.
+  */
++#include <linux/errno.h>
++#include <linux/mutex.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++
++#include "version_spoof.h"
+ 
+ struct version_spoof_state {
+     u32 mask;
+diff --git a/kernel/extension/version_spoof.h b/kernel/extension/version_spoof.h
+index 89e852cec9b2731d8f1d7327c4b2e264f17f7147..9550d93a3a083e585cc7c1cc822518f20e719d08 100644
+--- b/kernel/extension/version_spoof.h
++++ a/kernel/extension/version_spoof.h
+@@ -2,6 +2,7 @@
+ #ifndef __KSU_H_EXTENSION_VERSION_SPOOF
+ #define __KSU_H_EXTENSION_VERSION_SPOOF
+ 
++#include <linux/types.h>
+ 
+ int ksu_extension_version_spoof_io(u32 id, void __user *raw);
+ int ksu_extension_version_spoof_wipe(u32 id);
+diff --git a/kernel/feature/avc_audit.h b/kernel/downstream/slow_avc_audit_defs.h
+similarity index 81%
+rename to kernel/downstream/slow_avc_audit_defs.h
+rename from kernel/feature/avc_audit.h
+index 2b86129d7e454eb07030587833f67a3a0d6f5196..9a7043b084d80eca3a1bc5c9b5bc1e76887b36f9 100644
+--- b/kernel/feature/avc_audit.h
++++ a/kernel/downstream/slow_avc_audit_defs.h
+@@ -14,20 +14,56 @@
+ #ifndef __KSU_H_SLOW_AVC_AUDIT_HOOK
+ #define __KSU_H_SLOW_AVC_AUDIT_HOOK
+ 
++#include "../feature/avc_spoof.h"
++
++static u32 priv_app_sid __read_mostly = 0;
++
++static inline int ksu_selinux_get_sids()
++{
++	int err = security_secctx_to_secid("u:r:priv_app:s0:c512,c768", strlen("u:r:priv_app:s0:c512,c768"), &priv_app_sid);
++	if (!err)
++		pr_info("selinux_hide: priv_app_sid: %u\n", priv_app_sid);
++
++	if (!priv_app_sid)
++		return -1;
++
++	return 0;
++}
++
++static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
++{
++	/* avc_spoof checks its own SIDs/toggle; selinux_hide keeps its own. */
++	ksu_avc_spoof_rewrite_tsid(tsid);
++
++	if (unlikely(!ksu_selinux_hide_enabled) || !priv_app_sid)
++		return;
++
++	/*
++	 * Only rewrite denials whose *object* is ours: our unconstrained file
++	 * type, and the su domain itself (process targets, e.g. another domain
++	 * trying to kill/ptrace a su task). Denials against unrelated objects
++	 * must stay untouched or we would silently hide real avc noise.
++	 */
++	if (*tsid != ksu_file_sid && *tsid != ksu_su_sid)
++		return;
++
++	*tsid = priv_app_sid;
++}
+-#include "avc_spoof.h"
+ 
+ /*
++ * The hide init thread runs before userspace loads the policy, so
++ * security_secctx_to_secid() can legitimately fail at that point. Wait for it
++ * instead of permanently disabling the rewrite.
+- * Do not resolve or render a private priv_app alias here.  The shared
+- * avc_spoof helper already maps su/ksu targets to untrusted_app, and it also
+- * keys off the SIDs it resolved itself.  Keeping a second priv_app lookup made
+- * the whole slow_avc_audit hook fail on policies that do not define the alias.
+  */
++static void ksu_selinux_wait_sids(void)
+-static __always_inline void ksu_slow_avc_audit_inline(u32 *tsid)
+ {
++	int tries = 0;
++
++	while (ksu_selinux_get_sids() && ++tries < 30)
++		msleep(500);
+-	ksu_avc_spoof_rewrite_tsid(tsid);
+ }
+ 
++#include "slow_avc_audit_port.h"
+-#include "avc_audit_port.h"
+ 
+ #if defined(CONFIG_AUDIT) && defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+ 
+@@ -83,11 +119,14 @@ __overloaded static int ksu_slow_avc_audit_handler_4(SLOW_AVC_AUDIT_TYPE_4)
+ 
+ static void ksu_init_slow_avc_audit_hook(void)
+ {
++	int ret = 0;
++
++	ksu_selinux_wait_sids();
++
+ 	uintptr_t target = kallsyms_lookup_retry("slow_avc_audit");
+ 	if (!target)
+ 		goto bail;
+ 
+-	int ret = 0;
+ 	uintptr_t landing_pad = 0x0;
+ 	uintptr_t callsite = kallsyms_lookup_retry("avc_has_extended_perms");
+ 	if (!callsite)
+@@ -151,6 +190,8 @@ static int slow_avc_audit_pre_handler(struct kprobe *p, struct pt_regs *regs)
+ 
+ static void ksu_init_slow_avc_audit_hook(void) 
+ {
++	ksu_selinux_wait_sids();
++
+ 	slow_avc_audit_kp = init_kprobe("slow_avc_audit", slow_avc_audit_pre_handler);
+ }
+ 
+@@ -165,6 +206,8 @@ void ksu_slow_avc_audit(u32 *tsid)
+ 
+ static void ksu_init_slow_avc_audit_hook(void) 
+ {
++	/* doesnt really matter if this fails, 0 is handled below */
++	ksu_selinux_wait_sids();
+ }
+ #endif /* arm32 patched from slow_avc_audit_port.h */
+ #endif
+diff --git a/kernel/feature/avc_audit_port.h b/kernel/downstream/slow_avc_audit_port.h
+similarity index 99%
+rename to kernel/downstream/slow_avc_audit_port.h
+rename from kernel/feature/avc_audit_port.h
+index 584fa1b27325d141e5514720d8a6132fd4ada7f5..2fd3a1e711482165f2a7e21df595f0507548e414 100644
+--- b/kernel/feature/avc_audit_port.h
++++ a/kernel/downstream/slow_avc_audit_port.h
+@@ -27,7 +27,7 @@
+ #ifndef __KSU_H_SLOW_AVC_AUDIT_PORT
+ #define __KSU_H_SLOW_AVC_AUDIT_PORT
+ 
++#include "../feature/avc_spoof.h"
+-#include "avc_spoof.h"
+ 
+ /*
+  * avc_spoof owns its own SIDs and enable switch. When the avc_has_perm*
+diff --git a/kernel/feature/avc_spoof.c b/kernel/feature/avc_spoof.c
+index 0023f1f03e877fb84c60f06a22c6986b6ecfd229..03da31eb92b359b3f75b254fc6e4f7941293acac 100644
+--- b/kernel/feature/avc_spoof.c
++++ a/kernel/feature/avc_spoof.c
+@@ -7,16 +7,14 @@
+  * The kprobe below is only one of the entry points. Kernels without
+  * CONFIG_KPROBES (KPROBES is a Kconfig option, not a version gate: it exists
+  * on arm32 since 2.6 and on arm64 since 4.3) are covered through
++ * downstream/slow_avc_audit_defs.h instead: arm64 redirects the
+- * feature/avc_audit.h instead: arm64 redirects the
+  * avc_has_perm* call sites, arm32 patches every bl/b to slow_avc_audit with
+  * the kernel's patch_text(), and both paths call ksu_avc_spoof_rewrite_tsid().
+  * A manual hook can also call ksu_slow_avc_audit() on other configs.
+  */
+ static u32 su_sid;
+ static u32 ksu_sid;
++static u32 priv_app_sid;
+-static u32 avc_ksu_file_sid;
+-static u32 app_alias_sid;
+-static u32 app_data_file_sid;
+ 
+ /* Disabled until SIDs are resolved and the boot-completed hook installs the probe. */
+ static atomic_t disable_spoof = ATOMIC_INIT(1);
+@@ -24,7 +22,7 @@ static bool ksu_avc_spoof_enabled = true;
+ static bool boot_completed;
+ 
+ /*
++ * Shared with downstream/slow_avc_audit_defs.h. On ARM64 builds where that
+- * Shared with feature/avc_audit.h. On ARM64 builds where that
+  * hook rewrites the avc_has_perm* call sites with arm64_bl_patch(), the calls
+  * no longer reach slow_avc_audit(), so the kprobe below never fires. Let the
+  * redirected handler honor this feature too, otherwise avc_spoof is a no-op
+@@ -38,22 +36,11 @@ void ksu_avc_spoof_rewrite_tsid(u32 *tsid)
+     if (!ksu_avc_spoof_enabled)
+         return;
+     /* SIDs are not resolved before the boot-completed init; don't match 0. */
++    if (!priv_app_sid || (!su_sid && !ksu_sid))
+-    if (!app_alias_sid && !(avc_ksu_file_sid && app_data_file_sid))
+         return;
+ 
++    if (*tsid == su_sid || *tsid == ksu_sid)
++        *tsid = priv_app_sid;
+-    if (app_alias_sid &&
+-        ((ksu_sid && *tsid == ksu_sid) || (su_sid && *tsid == su_sid))) {
+-        *tsid = app_alias_sid;
+-        return;
+-    }
+-
+-    /*
+-     * ksu_file is a file type, not a process domain.  Rendering it as
+-     * u:r:priv_app made every audit record look synthetic; use a normal
+-     * app-data file label instead.
+-     */
+-    if (avc_ksu_file_sid && app_data_file_sid && *tsid == avc_ksu_file_sid)
+-        *tsid = app_data_file_sid;
+ }
+ 
+ #ifdef CONFIG_KPROBES
+@@ -69,10 +56,6 @@ static int avc_spoof_slow_avc_audit_pre_handler(struct kprobe *p, struct pt_regs
+     if (atomic_read(&disable_spoof))
+         return 0;
+ 
+-    /* No resolved replacement SID yet: never rewrite a real SID to zero. */
+-    if (!app_alias_sid && !(avc_ksu_file_sid && app_data_file_sid))
+-        return 0;
+-
+     /*
+      * slow_avc_audit changed ABI across Android/Linux versions:
+      *   3.4 .. 4.16:      (ssid, tsid, ...)            tsid is argument 2
+@@ -90,11 +73,9 @@ static int avc_spoof_slow_avc_audit_pre_handler(struct kprobe *p, struct pt_regs
+     tsid = (u32 *)&PT_REGS_PARM2(regs);
+ #endif
+ 
++    if (*tsid == su_sid || *tsid == ksu_sid) {
++        pr_info_ratelimited("avc_spoof: replace tsid %u with %u\n", *tsid, priv_app_sid);
++        *tsid = priv_app_sid;
+-    if (app_alias_sid &&
+-        ((ksu_sid && *tsid == ksu_sid) || (su_sid && *tsid == su_sid))) {
+-        *tsid = app_alias_sid;
+-    } else if (avc_ksu_file_sid && app_data_file_sid && *tsid == avc_ksu_file_sid) {
+-        *tsid = app_data_file_sid;
+     }
+     return 0;
+ }
+@@ -135,17 +116,12 @@ static int get_avc_sids(void)
+ {
+     int ret;
+ 
+-    /*
+-     * su is not present on every policy; treat it as optional so a
+-     * KernelSU-only device still gets ksu/ksu_file spoofing.
+-     */
+     ret = security_secctx_to_secid("u:r:su:s0", strlen("u:r:su:s0"), &su_sid);
+     if (ret) {
++        pr_info("avc_spoof: su SID not found\n");
++        return ret;
+-        su_sid = 0;
+-        pr_info("avc_spoof: su SID not found, continuing without it\n");
+-    } else {
+-        pr_info("avc_spoof: su SID: %u\n", su_sid);
+     }
++    pr_info("avc_spoof: su SID: %u\n", su_sid);
+ 
+     ret = security_secctx_to_secid("u:r:ksu:s0", strlen("u:r:ksu:s0"), &ksu_sid);
+     if (ret) {
+@@ -154,52 +130,14 @@ static int get_avc_sids(void)
+     }
+     pr_info("avc_spoof: ksu SID: %u\n", ksu_sid);
+ 
++    ret = security_secctx_to_secid("u:r:priv_app:s0:c512,c768",
++                                   strlen("u:r:priv_app:s0:c512,c768"),
++                                   &priv_app_sid);
+-    /*
+-     * Do not render a domain target as priv_app: that alias is a well-known
+-     * audit-side fingerprint.  A normal untrusted_app target is both valid
+-     * for process denials and indistinguishable from ordinary app activity.
+-     */
+-    app_alias_sid = 0;
+-    ret = security_secctx_to_secid("u:r:untrusted_app:s0:c512,c768",
+-                                   strlen("u:r:untrusted_app:s0:c512,c768"),
+-                                   &app_alias_sid);
+     if (ret) {
++        pr_info("avc_spoof: priv_app SID not found\n");
++        return ret;
+-        ret = security_secctx_to_secid("u:r:untrusted_app:s0",
+-                                       strlen("u:r:untrusted_app:s0"),
+-                                       &app_alias_sid);
+-        if (ret) {
+-            pr_info("avc_spoof: untrusted_app SID not found\n");
+-            return ret;
+-        }
+-    }
+-    pr_info("avc_spoof: app alias SID: %u\n", app_alias_sid);
+-
+-    /*
+-     * ksu_file is a file type.  Map it to an ordinary app-data file label
+-     * instead of leaving the ksu_file name in AVC records.  Both lookups are
+-     * optional: if either is unavailable the file mapping simply stays off.
+-     */
+-    avc_ksu_file_sid = 0;
+-    app_data_file_sid = 0;
+-    ret = security_secctx_to_secid("u:object_r:ksu_file:s0",
+-                                   strlen("u:object_r:ksu_file:s0"),
+-                                   &avc_ksu_file_sid);
+-    if (!ret) {
+-        ret = security_secctx_to_secid("u:object_r:app_data_file:s0",
+-                                       strlen("u:object_r:app_data_file:s0"),
+-                                       &app_data_file_sid);
+-        if (ret) {
+-            avc_ksu_file_sid = 0;
+-            app_data_file_sid = 0;
+-            pr_info("avc_spoof: app_data_file SID not found, file alias disabled\n");
+-        } else {
+-            pr_info("avc_spoof: ksu_file SID: %u, file alias SID: %u\n",
+-                    avc_ksu_file_sid, app_data_file_sid);
+-        }
+-    } else {
+-        avc_ksu_file_sid = 0;
+     }
++    pr_info("avc_spoof: priv_app SID: %u\n", priv_app_sid);
+-
+     return 0;
+ }
+ 
+@@ -237,7 +175,7 @@ void ksu_avc_spoof_enable(void)
+ #else
+     /*
+      * No kprobe available. The SIDs above still feed the shared
++     * slow_avc_audit hook in downstream/slow_avc_audit_defs.h: the arm64
+-     * slow_avc_audit hook in feature/avc_audit.h: the arm64
+      * avc_has_perm* call-site patch, or the arm32 bl/b call-site patch,
+      * both installed when the selinux_hide init thread runs. Other
+      * kernels fall back to a manual hook.
+diff --git a/kernel/feature/avc_spoof.h b/kernel/feature/avc_spoof.h
+index fd540f60815658708962c6e11be57c4d4ff660f8..51cc6ba80c70c47c1fda58f6132d1b12918460e9 100644
+--- b/kernel/feature/avc_spoof.h
++++ a/kernel/feature/avc_spoof.h
+@@ -5,7 +5,7 @@ void ksu_avc_spoof_init(void);
+ void ksu_avc_spoof_late_init(void);
+ void ksu_avc_spoof_exit(void);
+ 
++/* Used by downstream/slow_avc_audit_defs.h when the call sites are patched. */
+-/* Used by feature/avc_audit.h when the call sites are patched. */
+ void ksu_avc_spoof_rewrite_tsid(u32 *tsid);
+ 
+ #endif
+diff --git a/kernel/feature/hosts_redirect.h b/kernel/downstream/ksu_hostsredirect.h
+similarity index 100%
+rename to kernel/downstream/ksu_hostsredirect.h
+rename from kernel/feature/hosts_redirect.h
+diff --git a/kernel/feature/selinux_hide_arm64.c b/kernel/feature/selinux_hide_arm64.c
+index e49864505a473eef571c89b42d4509f608b086ac..41fa785dac380c78ebdf70f27f2401d3caede411 100644
+--- b/kernel/feature/selinux_hide_arm64.c
++++ a/kernel/feature/selinux_hide_arm64.c
+@@ -19,21 +19,12 @@ static void ksu_init_hook_sel_handle_status_ops_open(void);
+ 
+ static void ksu_decide_inode_setxattr(bool sh_hooked);
+ static void ksu_decide_setprocattr(bool sh_hooked);
+-static bool ksu_selinux_hide_enabled __read_mostly;
+-static struct page *ksu_fake_status_page __read_mostly;
+ 
+ #if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
+ 
+ // flag to check
+ #define KSU_HAS_ARM64_SELINUX_HIDE
+ 
+-/*
+- * selinux_kernel_status_page() is not exported by GKI, so the fallback path
+- * below cannot call it directly.  The callsite hook resolves it via kallsyms
+- * and stores the address here before patching.
+- */
+-static ksu_selinux_status_page_fn sh_selinux_status_page_fn __read_mostly = nullptr;
+-
+ #define __ksym_size(callsite)	ksu_get_ksym_size(callsite, (256 * sizeof(uint32_t)))
+ #define patch_arm64_branches_trampolined(callsite, symbol_addr, hook)	\
+ 	arm64_branch_patch_trampolined(callsite, __ksym_size(callsite), symbol_addr, (uintptr_t)hook, true)
+@@ -61,12 +52,10 @@ __attribute__((used)) struct page *sh_selinux_kernel_status_page(void)
+ 	return ksu_fake_status_page;
+ 
+ orig_page:
+-	if (unlikely(!sh_selinux_status_page_fn))
+-		return nullptr;
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
++	return selinux_kernel_status_page(&selinux_state);
+-	return sh_selinux_status_page_fn(state);
+ #else
++	return selinux_kernel_status_page();
+-	return sh_selinux_status_page_fn();
+ #endif
+ }
+ 
+@@ -77,8 +66,6 @@ static void patch_branch_sel_open_handle_status(void)
+ 	if (!symbol_addr || !target_callsite)
+ 		goto hook_classic;
+ 
+-	sh_selinux_status_page_fn = (ksu_selinux_status_page_fn)symbol_addr;
+-
+ 	int ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_selinux_kernel_status_page);
+ 	pr_info("selinux_hide: hook_site: sel_open_handle_status->selinux_kernel_status_page ret: %d \n", ret);
+ 	if (!ret)
+@@ -90,7 +77,7 @@ hook_classic:
+ 
+ static char *sh_simple_transaction_get(struct file *file, const char __user *buf, size_t size)
+ {
++	struct inode *inode = file_inode(file);
+-	const char *name = file->f_path.dentry->d_name.name;
+ 	char *data;
+ 
+ 	if (unlikely(!ksu_selinux_hide_enabled))
+@@ -102,23 +89,25 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
+ 	if (current_uid().val < 10000)
+ 		goto skip_destroy;
+ 
++	if (!ksu_selinux_hide_is_context_inode(inode) &&
++	    !ksu_selinux_hide_is_access_inode(inode))
++		goto skip_destroy;
++
+ 	data = simple_transaction_get(file, buf, size);
+ 	if (IS_ERR(data))
++		return data;
++
++	if (ksu_selinux_hide_is_context_inode(inode) &&
++	    ksu_should_destroy_context(data, size, true)) {
++		pr_info_ratelimited("selinux_hide: transaction context rejected\n");
++		return ERR_PTR(-EINVAL);
++	}
+-		return PTR_ERR(data);
+ 
++	if (ksu_selinux_hide_is_access_inode(inode) &&
++	    ksu_should_destroy_context(data, size, false)) {
++		pr_info_ratelimited("selinux_hide: transaction access rejected\n");
++		return ERR_PTR(-EINVAL);
++	}
+-	/*
+-	 * Do not reject here.  Poison the hidden token inside the transaction
+-	 * buffer and let the stock write handler fail on its own; this keeps the
+-	 * fd consumed, the readback empty and the error path identical to an
+-	 * ordinary unknown context/access query.
+-	 */
+-	if (!strcmp(name, "context"))
+-		ksu_hide_filter(data, size, KSU_HIDE_QUERY_LABEL, true);
+-	else if (!strcmp(name, "access"))
+-		ksu_hide_filter(data, size, KSU_HIDE_QUERY_ACCESS, true);
+-	else if (!strcmp(name, "create") || !strcmp(name, "relabel") ||
+-		 !strcmp(name, "user") || !strcmp(name, "member"))
+-		ksu_hide_filter(data, size, KSU_HIDE_QUERY_PAIR, true);
+ 
+ 	return data;
+ 
+@@ -126,44 +115,6 @@ skip_destroy:;
+ 	return simple_transaction_get(file, buf, size);
+ }
+ 
+-#if 0
+-static void sh_simple_transaction_set(struct file *file, size_t n)
+-{
+-	simple_transaction_set(file, n);
+-
+-	if (unlikely(!ksu_selinux_hide_enabled))
+-		return;
+-
+-	if (!ksu_is_seccomp_enabled())
+-		return;
+-
+-	if (current_uid().val < 10000)
+-		return;
+-
+-	ino_t ino = file_inode(file)->i_ino;
+-	if (ino != SEL_ACCESS)
+-		return;
+-
+-	// simple_transaction_get()
+-	struct simple_transaction_argresp *ar = file->private_data;
+-	if (!ar)
+-		return;
+-
+-	uint32_t avd_allowed, ff, avd_auditallow, avd_auditdeny, avd_seqno, avd_flags;
+-	if (sscanf(ar->data, "%x %x %x %x %u %x", &avd_allowed, &ff, &avd_auditallow, &avd_auditdeny, &avd_seqno, &avd_flags) != 6)
+-		return;
+-
+-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+-		pr_info("ar->data: before: %s \n", ar->data);
+-
+-	avd_seqno = 1; // simple_transaction_set()
+-	ar->size = scnprintf(ar->data, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd_allowed, ff, avd_auditallow, avd_auditdeny, avd_seqno, avd_flags);
+-
+-	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+-		pr_info("ar->data: after: %s \n", ar->data);
+-}
+-#endif // 0
+-
+ static inline void sh_swap_seqno(struct av_decision *avd)
+ {
+ 	if (unlikely(!ksu_selinux_hide_enabled))
+@@ -174,30 +125,19 @@ static inline void sh_swap_seqno(struct av_decision *avd)
+ 		return;
+ 	if (!avd)
+ 		return;
++	avd->seqno = KSU_SELINUX_FAKE_SEQNO;
+-	avd->seqno = 1;
+ }
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
+-static void (*security_compute_av_user_fn)(struct selinux_state *state, u32 ssid,
+-					   u32 tsid, u16 tclass,
+-					   struct av_decision *avd) __read_mostly = nullptr;
+-
+ static void sh_security_compute_av_user(struct selinux_state *state, u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
+ {
++	security_compute_av_user(state, ssid, tsid, tclass, avd);
+-	if (unlikely(!security_compute_av_user_fn))
+-		return;
+-	security_compute_av_user_fn(state, ssid, tsid, tclass, avd);
+ 	sh_swap_seqno(avd);
+ }
+ #else
+-static void (*security_compute_av_user_fn)(u32 ssid, u32 tsid, u16 tclass,
+-					   struct av_decision *avd) __read_mostly = nullptr;
+-
+ static void sh_security_compute_av_user(u32 ssid, u32 tsid, u16 tclass, struct av_decision *avd)
+ {
++	security_compute_av_user(ssid, tsid, tclass, avd);
+-	if (unlikely(!security_compute_av_user_fn))
+-		return;
+-	security_compute_av_user_fn(ssid, tsid, tclass, avd);
+ 	sh_swap_seqno(avd);
+ }
+ #endif
+@@ -250,12 +190,8 @@ static void patch_branches_selinux_transaction_write(void)
+ #else
+ 	target_callsite = kallsyms_lookup_retry("sel_write_access");
+ 	symbol_addr = kallsyms_lookup_retry("security_compute_av_user");
++	if (!symbol_addr || !target_callsite)
+-	if (!symbol_addr || !target_callsite) {
+-		pr_warn("selinux_hide: security_compute_av_user not found, avd seqno spoof skipped\n");
+ 		goto hook_classic;
+-	}
+-
+-	security_compute_av_user_fn = (typeof(security_compute_av_user_fn))symbol_addr;
+ 
+ 	ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_compute_av_user);
+ 	pr_info("selinux_hide: hook_site: sel_write_access->security_compute_av_user ret: %d \n", ret);
+@@ -278,92 +214,82 @@ hook_classic:
+ }
+ 
+ static void *security_context_to_sid_core_fn __read_mostly = nullptr;
++static __always_inline int should_ret_einval(const char *scontext, u32 scontext_len)
+-
+-/*
+- * Match a hidden context and let the stock core run unchanged.
+- *
+- * Do NOT rewrite scontext here.  security_context_to_sid* is also called by
+- * kernel callers with string literals in .rodata (cache_sid(), avc_spoof),
+- * and poisoning those in place faults on a read-only mapping.  The writable
+- * inputs (setprocattr value, inode setxattr value and the selinuxfs
+- * transaction buffer) have already been poisoned by their own wrappers before
+- * they reach this function, so this hook only needs to force the hidden
+- * result if the stock parser unexpectedly accepted it.
+- */
+-static __always_inline bool ksu_hide_match_context(const char *scontext,
+-						    u32 scontext_len)
+ {
+ 	if (unlikely(!ksu_selinux_hide_enabled))
++		return 0;
+-		return false;
+ 
+ 	if (!ksu_is_seccomp_enabled())
++		return 0;
+-		return false;
+ 
+ 	if (current_uid().val < 10000)
++		return 0;
+-		return false;
+ 
++	if (!ksu_should_destroy_context(scontext, scontext_len, true))
++		return 0;
+-	if (!scontext || !scontext_len)
+-		return false;
+ 
++	pr_info_ratelimited("selinux_hide: security_context_to_sid rejected: %.*s\n",
++			    (int)scontext_len, scontext);
++	return -EINVAL;
+-	return ksu_hide_filter(scontext, scontext_len, KSU_HIDE_QUERY_LABEL,
+-			       false);
+ }
+ 
++
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
+ static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
+ {
++	int fret = should_ret_einval(scontext, scontext_len);
++	if (fret)
++		return fret;
++
+-	bool hidden = ksu_hide_match_context(scontext, scontext_len);
+ 	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
++	return ret;
+-
+-	/* Keep the hide guaranteed if a device policy defines the poison name. */
+-	return hidden ? -EINVAL : ret;
+ }
+ #else
+ static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
+ {
++	int fret = should_ret_einval(scontext, scontext_len);
++	if (fret)
++		return fret;
++
+-	bool hidden = ksu_hide_match_context(scontext, scontext_len);
+ 	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
++	return ret;
+-
+-	return hidden ? -EINVAL : ret;
+ }
+ #endif
+ 
+-/*
+- * security_context_to_sid() is not exported by GKI either.  The wrappers
+- * below are only installed when the security_context_to_sid_core callsite
+- * hook failed, and both patch helpers resolve the fallback through kallsyms
+- * before installing them.
+- */
+-static void *security_context_to_sid_fn __read_mostly = nullptr;
+-
+ #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
+ __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
+ {
++	int fret = should_ret_einval(scontext, scontext_len);
++	if (fret)
++		return fret;
++
++	assume(!!&security_context_to_sid);
++	int ret = ((typeof(sh_security_context_to_sstate) *)(void *)security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
++	return ret;
+-	bool hidden = ksu_hide_match_context(scontext, scontext_len);
+-	if (unlikely(!security_context_to_sid_fn))
+-		return -EINVAL;
+-	int ret = ((typeof(sh_security_context_to_sstate) *)(void *)security_context_to_sid_fn)(state, scontext, scontext_len, sid, gfp);
+-	return hidden ? -EINVAL : ret;
+ }
+ 
+ #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
+ __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
+ {
++	int fret = should_ret_einval(scontext, scontext_len);
++	if (fret)
++		return fret;
++
++	assume(!!&security_context_to_sid);
++	int ret = ((typeof(sh_security_context_to_sid_gfp) *)(void *)security_context_to_sid)(scontext, scontext_len, sid, gfp);
++	return ret;
+-	bool hidden = ksu_hide_match_context(scontext, scontext_len);
+-	if (unlikely(!security_context_to_sid_fn))
+-		return -EINVAL;
+-	int ret = ((typeof(sh_security_context_to_sid_gfp) *)(void *)security_context_to_sid_fn)(scontext, scontext_len, sid, gfp);
+-	return hidden ? -EINVAL : ret;
+ }
+ 
+ #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
+ __overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
+ {
++	int fret = should_ret_einval(scontext, scontext_len);
++	if (fret)
++		return fret;
++
++	assume(!!&security_context_to_sid);
++	int ret = ((typeof(sh_security_context_to_sid_legacy) *)(void *)security_context_to_sid)(scontext, scontext_len, sid);
++	return ret;
+-	bool hidden = ksu_hide_match_context(scontext, scontext_len);
+-	if (unlikely(!security_context_to_sid_fn))
+-		return -EINVAL;
+-	int ret = ((typeof(sh_security_context_to_sid_legacy) *)(void *)security_context_to_sid_fn)(scontext, scontext_len, sid);
+-	return hidden ? -EINVAL : ret;
+ }
+ 
+ #define sh_security_context_to_sid_overloaded _Generic(					\
+@@ -377,25 +303,23 @@ static inline int patch_branch_context_to_sid_inode_setxattr(void)
+ {
+ 	uintptr_t target_callsite = kallsyms_lookup_retry("selinux_inode_setxattr");
+ 	uintptr_t symbol_addr = kallsyms_lookup_retry("security_context_to_sid_core");
++	int ret = -ENOENT;
++
+ 	if (!symbol_addr || !target_callsite)
+ 		goto noncore_xattr;
+ 
+ 	if (!security_context_to_sid_core_fn)
+ 		security_context_to_sid_core_fn = (void *)symbol_addr;
+ 
++	ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_core);
+-	int ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_core);
+ 	pr_info("selinux_hide: hook_site: selinux_inode_setxattr->security_context_to_sid_core ret: %d \n", ret);
+ 	if (!ret)
+ 		goto success_xattr;
+ noncore_xattr:;
+ 	target_callsite = kallsyms_lookup_retry("selinux_inode_setxattr");
+ 	symbol_addr = kallsyms_lookup_retry("security_context_to_sid");
++	if (!symbol_addr || !target_callsite)
+-	if (!symbol_addr || !target_callsite) {
+-		pr_warn("selinux_hide: security_context_to_sid not found, setxattr fallback skipped\n");
+ 		goto failure_xattr;
+-	}
+-
+-	security_context_to_sid_fn = (void *)symbol_addr;
+ 
+ 	ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_overloaded);
+ 	pr_info("selinux_hide: hook_site: selinux_inode_setxattr->security_context_to_sid ret: %d \n", ret);
+@@ -413,20 +337,22 @@ failure_xattr:
+ static inline int patch_branch_context_to_sid_procattr(void)
+ {
+ 	uintptr_t target_callsite = 0x0;
++	uintptr_t symbol_addr;
++	int ret = -ENOENT;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
++	if (!target_callsite)
+-	if (!target_callsite) 
+ 		target_callsite = kallsyms_lookup_retry("selinux_lsm_setattr", lookup_noscan);
+ #endif
+ 	if (!target_callsite)
+ 		target_callsite = kallsyms_lookup_retry("selinux_setprocattr");
++	symbol_addr = kallsyms_lookup_retry("security_context_to_sid_core");
+-	uintptr_t symbol_addr = kallsyms_lookup_retry("security_context_to_sid_core");
+ 	if (!symbol_addr || !target_callsite)
+ 		goto noncore_procattr;
+ 
+ 	if (!security_context_to_sid_core_fn)
+ 		security_context_to_sid_core_fn = (void *)symbol_addr;
+ 
++	ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_core);
+-	int ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_core);
+ 	pr_info("selinux_hide: hook_site: selinux_setprocattr->security_context_to_sid_core ret: %d \n", ret);
+ 	if (!ret)
+ 		goto success_procattr;
+@@ -438,12 +364,8 @@ noncore_procattr:;
+ 	if (!target_callsite)
+ 		target_callsite = kallsyms_lookup_retry("selinux_setprocattr");
+ 	symbol_addr = kallsyms_lookup_retry("security_context_to_sid");
++	if (!symbol_addr || !target_callsite)
+-	if (!symbol_addr || !target_callsite) {
+-		pr_warn("selinux_hide: security_context_to_sid not found, setprocattr fallback skipped\n");
+ 		goto failure_procattr;
+-	}
+-
+-	security_context_to_sid_fn = (void *)symbol_addr;
+ 
+ 	ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, (uintptr_t)&sh_security_context_to_sid_overloaded);
+ 	pr_info("selinux_hide: hook_site: selinux_setprocattr->security_context_to_sid ret: %d \n", ret);
+diff --git a/kernel/feature/selinux_hide_susfs.c b/kernel/feature/selinux_hide_susfs.c
+deleted file mode 100644
+index b637555728b13aaf41721263664d824067d86915..0000000000000000000000000000000000000000
+--- b/kernel/feature/selinux_hide_susfs.c
++++ /dev/null
+@@ -1,31 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0-only
+-/*
+- * Copyright (C) 2026 \xx
+- *
+- * This file is a downstream extension and NOT affiliated, endorsed by,
+- * or maintained by the official KernelSU developers.
+- *
+- * This program is free software; you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License version 2 as
+- * published by the Free Software Foundation.
+- *
+- */
+-
+-#ifdef CONFIG_KSU_SUSFS
+-/*
+- * SUSFS keeps selinuxfs' transaction_ops->write but replaces the write_op[]
+- * table, so KSU's ARM64 callsite hook and its /context, /access handlers never
+- * run.  Install the generic transaction wrapper at runtime instead: it filters
+- * the request before stock selinux_transaction_write() dispatches into the
+- * SUSFS handlers, and it restores avd.seqno=1 for /access.  No security/selinux
+- * source edit is needed.
+- */
+-void ksu_susfs_selinux_hide_init(void)
+-{
+-	if (unlikely(!ksu_selinux_hide_enabled))
+-		return;
+-
+-	ksu_init_hook_transaction_ops_write();
+-	ksu_init_hook_validatetrans_write();
+-}
+-#endif
+diff --git a/kernel/hook/arm/syscall_table.c b/kernel/hook/syscall_table_hook_arm.c
+similarity index 100%
+rename to kernel/hook/syscall_table_hook_arm.c
+rename from kernel/hook/arm/syscall_table.c
+diff --git a/kernel/hook/arm64/branch_link.c b/kernel/hook/branch_link_hook_arm64.c
+similarity index 99%
+rename to kernel/hook/branch_link_hook_arm64.c
+rename from kernel/hook/arm64/branch_link.c
+index 89e42b6927c9138b9ca2459b3af0211c35abb1e7..6a33610351341bc75e7f9993c9fc44f39b9b9653 100644
+--- b/kernel/hook/arm64/branch_link.c
++++ a/kernel/hook/branch_link_hook_arm64.c
+@@ -16,7 +16,7 @@
+ #endif
+ 
+ /**
++ *  branch_link_hook_arm64.c - inline callsite hooking for ARM64
+- *  hook/arm64/branch_link.c - inline callsite hooking for ARM64
+  *
+  *  tested to work on:
+  *	- 3.10 ~ 4.14 (partially, no do_faccessat)
+diff --git a/kernel/hook/arm64/branch_patch.h b/kernel/downstream/arm64_branch_patch.h
+similarity index 100%
+rename to kernel/downstream/arm64_branch_patch.h
+rename from kernel/hook/arm64/branch_patch.h
+diff --git a/kernel/hook/arm64/syscall_table.c b/kernel/hook/syscall_table_hook_arm64.c
+similarity index 100%
+rename to kernel/hook/syscall_table_hook_arm64.c
+rename from kernel/hook/arm64/syscall_table.c
+diff --git a/kernel/hook/arm64/syscall_table_mirror.h b/kernel/downstream/arm64_syscall_table_mirror.h
+similarity index 100%
+rename to kernel/downstream/arm64_syscall_table_mirror.h
+rename from kernel/hook/arm64/syscall_table_mirror.h
+diff --git a/kernel/hook/arm64/tiny_trampoline.h b/kernel/downstream/arm64_tiny_trampoline.h
+similarity index 100%
+rename to kernel/downstream/arm64_tiny_trampoline.h
+rename from kernel/hook/arm64/tiny_trampoline.h
+diff --git a/kernel/hook/kprobes.h b/kernel/downstream/kprobes_common.h
+similarity index 100%
+rename to kernel/downstream/kprobes_common.h
+rename from kernel/hook/kprobes.h
+diff --git a/kernel/hook/lsm/list.c b/kernel/hook/lsm_hooks_list.c
+similarity index 95%
+rename to kernel/hook/lsm_hooks_list.c
+rename from kernel/hook/lsm/list.c
+index a64148c61c4a0e554e0a254be224d6410311344b..075f36de9bb1797d3887044d970553d6c8d589e9 100644
+--- b/kernel/hook/lsm/list.c
++++ a/kernel/hook/lsm_hooks_list.c
+@@ -82,13 +82,21 @@ capability_fn:
+ static void *setprocattr_fn __read_mostly = nullptr;
+ __overloaded static __nocfi int ksu_setprocattr_new(const char *name, void *value, size_t size)
+ {
++	{
++		int hide_ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 	return ((typeof(ksu_setprocattr_new) *)setprocattr_fn)(name, value, size);
+ }
+ 
+ __overloaded static __nocfi int ksu_setprocattr_task(struct task_struct *p, char *name, void *value, size_t size)
+ {
++	{
++		int hide_ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 	return ((typeof(ksu_setprocattr_task) *)setprocattr_fn)(p, name, value, size);
+ }
+ 
+@@ -106,7 +114,11 @@ struct mnt_idmap;
+ #define INODE_SETXATTR_TYPE_idmap	struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static __nocfi int ksu_inode_setxattr_idmap(INODE_SETXATTR_TYPE_idmap)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 	return ((typeof(ksu_inode_setxattr_idmap) *)inode_setxattr_fn)(idmap, dentry, name, value, size, flags);
+ }
+ 
+@@ -114,14 +126,22 @@ struct user_namespace;
+ #define INODE_SETXATTR_TYPE_userns	struct user_namespace *mnt_userns, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static __nocfi int ksu_inode_setxattr_userns(INODE_SETXATTR_TYPE_userns)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 	return ((typeof(ksu_inode_setxattr_userns) *)inode_setxattr_fn)(mnt_userns, dentry, name, value, size, flags);
+ }
+ 
+ #define INODE_SETXATTR_TYPE_legacy	struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static __nocfi int ksu_inode_setxattr_legacy(INODE_SETXATTR_TYPE_legacy)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 	return ((typeof(ksu_inode_setxattr_legacy) *)inode_setxattr_fn)(dentry, name, value, size, flags);
+ }
+ 
+@@ -308,14 +328,9 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
+ }
+ static void ksu_decide_setprocattr(bool sh_hooked)
+ {
++	if (!sh_hooked)
++		return;
++	LSM_HACK_RESTORE(setprocattr);
+-	/*
+-	 * Keep the LSM wrapper even when the security_context_to_sid_core
+-	 * branch hook succeeded.  The branch hook is only reached by contexts
+-	 * that enter the stock parser; the newline-prefixed timing payload
+-	 * returns before that call.  The wrapper is the only place that can
+-	 * normalize that branch.
+-	 */
+-	(void)sh_hooked;
+ }
+ 
+ static __init void ksu_lsm_hook_init(void)
+diff --git a/kernel/hook/lsm/manual.c b/kernel/hook/lsm_hooks_manual.c
+similarity index 80%
+rename to kernel/hook/lsm_hooks_manual.c
+rename from kernel/hook/lsm/manual.c
+index 193b3dfbbeb712dc4234ce1f4541933a2acf9109..9f434f937b6a699add17756508bceb6b36708d36 100644
+--- b/kernel/hook/lsm/manual.c
++++ a/kernel/hook/lsm_hooks_manual.c
+@@ -53,8 +53,11 @@ int ksu_file_permission(struct file *file, int mask)
+ static bool lsm_procattr_hook __read_mostly = true;
+ int ksu_hide_setprocattr(const char *name, void *value, size_t size)
+ {
++	if (lsm_procattr_hook) {
++		int ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (ret)
++			return ret;
++	}
+-	if (lsm_procattr_hook)
+-		ksu_hide_setprocattr_inline(name, value, size);
+ 	return 0;
+ }
+ 
+@@ -62,8 +65,11 @@ int ksu_hide_setprocattr(const char *name, void *value, size_t size)
+ static bool lsm_setxattr_hook __read_mostly = true;
+ int ksu_hide_inode_setxattr(struct dentry *dentry, const char *name, void *value, size_t *size, int *flags)
+ {
++	if (lsm_setxattr_hook) {
++		int ret = ksu_hide_setxattr_inline(name, value, *size);
++		if (ret)
++			return ret;
++	}
+-	if (lsm_setxattr_hook)
+-		ksu_hide_setxattr_inline(name, value, *size);
+ 	return 0;
+ }
+ 
+@@ -81,15 +87,9 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
+ }
+ static void ksu_decide_setprocattr(bool sh_hooked)
+ {
+-	/*
+-	 * Keep the manual setprocattr wrapper active even when the
+-	 * security_context_to_sid_core branch hook is present.  The branch
+-	 * hook cannot see the newline-prefixed timing payload because stock
+-	 * returns before calling it.
+-	 */
+-	lsm_procattr_hook = true;
+ 	if (!sh_hooked)
+ 		return;
++	lsm_procattr_hook = false;
++	pr_info("LSM: security_inode_procattr unhooked!\n");
+-	pr_info("LSM: keeping security_setprocattr wrapper for timing parity\n");
+ }
+ 
+diff --git a/kernel/hook/lsm/static.c b/kernel/hook/lsm_hooks_static.c
+similarity index 93%
+rename to kernel/hook/lsm_hooks_static.c
+rename from kernel/hook/lsm/static.c
+index c78d78acf2c89d92dad93e937d882e66a4c3f639..72ee5a1558413dc9cec2d70c4b845f67b0f62ad0 100644
+--- b/kernel/hook/lsm/static.c
++++ a/kernel/hook/lsm_hooks_static.c
+@@ -120,7 +120,11 @@ loop_start:
+ #define SETPROCATTR_TYPE_lsmid	int lsmid, const char *name, void *value, size_t size
+ __overloaded static int ksu_setprocattr_lsmid(SETPROCATTR_TYPE_lsmid)
+ {
++	{
++		int hide_ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 
+ 	assume(!!&security_setprocattr);
+ 	return ((typeof(ksu_setprocattr_lsmid) *)(void *)security_setprocattr)(lsmid, name, value, size);
+@@ -129,7 +133,11 @@ __overloaded static int ksu_setprocattr_lsmid(SETPROCATTR_TYPE_lsmid)
+ #define SETPROCATTR_TYPE_lsm	const char *lsm, const char *name, void *value, size_t size
+ __overloaded static int ksu_setprocattr_lsm(SETPROCATTR_TYPE_lsm)
+ {
++	{
++		int hide_ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 
+ 	assume(!!&security_setprocattr);
+ 	return ((typeof(ksu_setprocattr_lsm) *)(void *)security_setprocattr)(lsm, name, value, size);
+@@ -138,7 +146,11 @@ __overloaded static int ksu_setprocattr_lsm(SETPROCATTR_TYPE_lsm)
+ #define SETPROCATTR_TYPE_name	const char *name, void *value, size_t size
+ __overloaded static int ksu_setprocattr_name(SETPROCATTR_TYPE_name)
+ {
++	{
++		int hide_ret = ksu_hide_setprocattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 
+ 	assume(!!&security_setprocattr);
+ 	return ((typeof(ksu_setprocattr_name) *)(void *)security_setprocattr)(name, value, size);
+@@ -155,7 +167,11 @@ struct mnt_idmap;
+ #define INODE_SETXATTR_TYPE_idmap	struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static int ksu_inode_setxattr_idmap(INODE_SETXATTR_TYPE_idmap)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 
+ 	assume(!!&security_inode_setxattr);
+ 	return ((typeof(ksu_inode_setxattr_idmap) *)(void *)security_inode_setxattr)(idmap, dentry, name, value, size, flags);
+@@ -165,7 +181,11 @@ struct user_namespace;
+ #define INODE_SETXATTR_TYPE_userns	struct user_namespace *mnt_userns, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static int ksu_inode_setxattr_userns(INODE_SETXATTR_TYPE_userns)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 
+ 	assume(!!&security_inode_setxattr);
+ 	return ((typeof(ksu_inode_setxattr_userns) *)(void *)security_inode_setxattr)(mnt_userns, dentry, name, value, size, flags);
+@@ -174,7 +194,11 @@ __overloaded static int ksu_inode_setxattr_userns(INODE_SETXATTR_TYPE_userns)
+ #define INODE_SETXATTR_TYPE_legacy	struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+ __overloaded static int ksu_inode_setxattr_legacy(INODE_SETXATTR_TYPE_legacy)
+ {
++	{
++		int hide_ret = ksu_hide_setxattr_inline(name, value, size);
++		if (hide_ret)
++			return hide_ret;
++	}
+-	ksu_hide_setxattr_inline(name, value, size);
+ 
+ 	assume(!!&security_inode_setxattr);
+ 	return ((typeof(ksu_inode_setxattr_legacy) *)(void *)security_inode_setxattr)(dentry, name, value, size, flags);
+@@ -262,13 +286,8 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
+ 
+ static void ksu_decide_setprocattr(bool sh_hooked)
+ {
++	if (sh_hooked)
++		return;
+-	/*
+-	 * Install the LSM wrapper even when the security_context_to_sid_core
+-	 * branch hook succeeded: the branch hook is only reached by contexts
+-	 * that enter the stock parser, while the newline-prefixed timing
+-	 * payload returns before that call.
+-	 */
+-	(void)sh_hooked;
+ 	uintptr_t target_callsite = kallsyms_lookup_retry("proc_pid_attr_write"); // fn ptr on dispatch table
+ 	uintptr_t symbol_addr = kallsyms_lookup_retry("security_setprocattr");
+ 	int ret = patch_arm64_branches_trampolined(target_callsite, symbol_addr, ksu_setprocattr_overloaded);
+diff --git a/kernel/hook/lsm/ultralegacy.c b/kernel/hook/lsm_hooks_ultralegacy.c
+similarity index 97%
+rename to kernel/hook/lsm_hooks_ultralegacy.c
+rename from kernel/hook/lsm/ultralegacy.c
+index e81f32f29b5b9b7eaa9a5d8edbdc0cc2bc6899f2..5d48fadcc420b46223c6709eb7780c45877252fe 100644
+--- b/kernel/hook/lsm/ultralegacy.c
++++ a/kernel/hook/lsm_hooks_ultralegacy.c
+@@ -18,14 +18,18 @@ static uintptr_t selinux_ops_addr = 0x0;
+ static int (*orig_setprocattr)(struct task_struct *p, char *name, void *value, size_t size) __read_mostly = nullptr;
+ static int ksu_setprocattr(struct task_struct *p, char *name, void *value, size_t size)
+ {
++	int ret = ksu_hide_setprocattr_inline(name, value, size);
++	if (ret)
++		return ret;
+-	ksu_hide_setprocattr_inline(name, value, size);
+ 	return orig_setprocattr(p, name, value, size);
+ }
+ 
+ static int (*orig_inode_setxattr)(struct dentry *dentry, const char *name, const void *value, size_t size, int flags) __read_mostly = nullptr;
+ static int ksu_inode_setxattr(struct dentry *dentry, const char *name, const void *value, size_t size, int flags)
+ {
++	int ret = ksu_hide_setxattr_inline(name, value, size);
++	if (ret)
++		return ret;
+-	ksu_hide_setxattr_inline(name, value, size);
+ 	return orig_inode_setxattr(dentry, name, value, size, flags);
+ }
+ 
+@@ -52,7 +56,7 @@ static int ksu_task_fix_setuid(struct cred *new, const struct cred *old, int fla
+ 
+ static int (*orig_file_permission) (struct file *file, int mask) __read_mostly = nullptr;
+ 
++#include "lsm_hooks_ultralegacy_port.h"
+-#include "ultralegacy_port.h"
+ 
+ static int ksu_file_permission(struct file *file, int mask)
+ {
+@@ -351,12 +355,9 @@ static void ksu_decide_inode_setxattr(bool sh_hooked)
+ 
+ static void ksu_decide_setprocattr(bool sh_hooked)
+ {
++	if (!sh_hooked)
++		return;
++	LSM_HACK_RESTORE(setprocattr);
+-	/*
+-	 * Keep the setprocattr wrapper even when the
+-	 * security_context_to_sid_core branch hook succeeded; the branch hook
+-	 * is skipped for newline-prefixed payloads.
+-	 */
+-	(void)sh_hooked;
+ }
+ 
+ static inline void ksu_register_lsm_hook(void)
+diff --git a/kernel/hook/lsm/ultralegacy_port.h b/kernel/hook/lsm_hooks_ultralegacy_port.h
+similarity index 95%
+rename to kernel/hook/lsm_hooks_ultralegacy_port.h
+rename from kernel/hook/lsm/ultralegacy_port.h
+index c82da1a114ee618cc78d628fd52ba0b0e47b86f1..99050302d0a97cbd1a5c08b3ebadb6df671d4302 100644
+--- b/kernel/hook/lsm/ultralegacy_port.h
++++ a/kernel/hook/lsm_hooks_ultralegacy_port.h
+@@ -11,7 +11,7 @@
+  */
+ 
+ /*
++ * Old-kernel mount_hide layer for lsm_hooks_ultralegacy.c, kept in this file
+- * Old-kernel mount_hide layer for lsm/ultralegacy.c, kept in this file
+  * so the upstream hook file only needs a one-line include and a couple of
+  * call-site tweaks.
+  *
+diff --git a/kernel/hook/syscall_table.h b/kernel/downstream/syscall_table_common.h
+similarity index 83%
+rename to kernel/downstream/syscall_table_common.h
+rename from kernel/hook/syscall_table.h
+index 3da58ad7d7dca8626b6b035e72511c2875c58d62..4b968f44ce3037cb7f9f079470022988e327286e 100644
+--- b/kernel/hook/syscall_table.h
++++ a/kernel/downstream/syscall_table_common.h
+@@ -23,11 +23,6 @@ extern void *sys_call_table[];
+ #endif
+ #endif // < 4.19, ARM
+ 
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 18, 0) && defined(CONFIG_ARM64)
+-// 3.10 arm64 has sys_call_table[] but no declaration in asm/syscall.h yet.
+-extern void *sys_call_table[];
+-#endif // < 3.18, ARM64
+-
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0) && defined(CONFIG_COMPAT)
+ extern const void *compat_sys_call_table[];
+ #endif
+diff --git a/kernel/hook/vmap_patch.h b/kernel/downstream/vmap_patch.h
+similarity index 100%
+rename to kernel/downstream/vmap_patch.h
+rename from kernel/hook/vmap_patch.h
+diff --git a/kernel/include/prelude.h b/kernel/kernel_includes.h
+similarity index 94%
+rename to kernel/kernel_includes.h
+rename from kernel/include/prelude.h
+index 8038b06d082673eecc116bc5bc3c90da61b594a7..7b8bbe6a81bc5b075f9933a8904bddfce60e8895 100644
+--- b/kernel/include/prelude.h
++++ a/kernel/kernel_includes.h
+@@ -11,8 +11,8 @@
+  *
+  */
+ 
++#ifndef __KSU_H_KERNEL_INCLUDES
++#define __KSU_H_KERNEL_INCLUDES
+-#ifndef __KSU_H_PRELUDE
+-#define __KSU_H_PRELUDE
+ 
+ // gcc -std=gnu23 -dM -E -x c /dev/null
+ // NOTE: gcc14 uses 202000L on -std=gnu23
+@@ -33,11 +33,7 @@
+ #endif // KSU_HAS_C23
+ 
+ // common
+-#include <linux/version.h>
+ #include <asm/current.h>
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+-#include <asm/ptrace.h>
+-#endif
+ #include <asm/syscall.h>
+ #include <crypto/hash.h>
+ /* generated/compile.h may be absent in single-target builds; include if possible */
+@@ -59,7 +55,6 @@
+ #include <linux/bitmap.h>
+ #include <linux/cache.h>
+ #include <linux/capability.h>
+-#include <linux/clocksource.h>
+ #include <linux/compat.h>
+ #include <linux/compiler.h>
+ #include <linux/cpumask.h>
+@@ -79,7 +74,6 @@
+ #include <linux/init_task.h>
+ #include <linux/input.h>
+ #include <linux/ioctl.h>
+-#include <linux/jiffies.h>
+ #include <linux/jump_label.h>
+ #include <linux/kallsyms.h>
+ #include <linux/kernel.h>
+@@ -116,8 +110,6 @@
+ #include <linux/seq_file.h>
+ #include <linux/shmem_fs.h>
+ #include <linux/slab.h>
+-#include <linux/spinlock.h>
+-#include <linux/static_key.h>
+ #include <linux/stddef.h>
+ #include <linux/string.h>
+ #include <linux/syscalls.h>
+@@ -131,19 +123,6 @@
+ #include <linux/vmalloc.h>
+ #include <linux/ctype.h>
+ 
+-// arm64-only CPU identification headers used by cpu_spoof
+-#if defined(CONFIG_ARM64)
+-#include <asm/cputype.h>
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
+-#include <asm/cpu.h>
+-#endif
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+-#include <asm/cpufeature.h>
+-#include <vdso/datapage.h>
+-#include <vdso/clocksource.h>
+-#endif
+-#endif
+-
+ #ifdef CONFIG_KSU_SUSFS
+ #include <linux/susfs.h>
+ #include <linux/susfs_def.h>
+@@ -152,23 +131,6 @@
+ 
+ // versioned / conditional
+ 
+-// KPM is built on 3.10+; only pull its headers in for that range.
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+-#include <linux/kprobes.h>
+-#include <linux/netlink.h>
+-#include <asm/ptrace.h>
+-#include <../fs/mount.h>
+-#endif
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-#include <linux/elf.h>
+-#include <linux/kernfs.h>
+-#include <linux/mm_types.h>
+-#include <linux/set_memory.h>
+-#include <asm/cacheflush.h>
+-#include <asm/elf.h>
+-#endif
+-
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0)
+ #include <linux/hex.h>
+ #endif
+@@ -626,4 +588,4 @@ static inline void kfree_byref(void *buf) { kfree(*(void **)buf); }
+ static_assert(1 == 0, "This codebase requires GCC 4.9 or newer.");
+ #endif
+ 
++#endif // __KSU_H_KERNEL_INCLUDES
+-#endif // __KSU_H_PRELUDE
+diff --git a/kernel/include/uapi b/kernel/include/uapi
+deleted file mode 120000
+index 8fd1b18bf2b769547013f9ca91126f49f513744c..0000000000000000000000000000000000000000
+--- b/kernel/include/uapi
++++ /dev/null
+@@ -1 +0,0 @@
+-../../uapi
+\ No newline at end of file
+diff --git a/kernel/include/util.h b/kernel/include/util.h
+index b60f2a3d033feaccb9ea543c79c16d7b4e6c3f53..cb3a4900ac0d9f407a8d13ec3666caf69ab8d061 100644
+--- b/kernel/include/util.h
++++ a/kernel/include/util.h
+@@ -147,15 +147,4 @@ static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
+ 	return f;
+ }
+ 
+-/*
+- * avc_has_perm() carried a struct selinux_state argument from 4.17 until 6.4.
+- * KSU_COMPAT_HAS_SELINUX_STATE is probed from the target kernel's security.h,
+- * so vendor trees that kept the state struct keep the old signature as well.
+- */
+-#if defined(KSU_COMPAT_HAS_SELINUX_STATE)
+-#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
+-#else
+-#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
+-#endif
+-
+ #endif // __KSU_H_UTIL
+diff --git a/kernel/infra/kallsyms.h b/kernel/downstream/kallsyms_common.h
+similarity index 100%
+rename to kernel/downstream/kallsyms_common.h
+rename from kernel/infra/kallsyms.h
+diff --git a/kernel/kbuild-config/cflags.mk b/kernel/kbuild-config/cflags.mk
+deleted file mode 100644
+index 5bf1f658e08d9b2c99bf8285b9c6302a8835303c..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/cflags.mk
++++ /dev/null
+@@ -1,80 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# Compiler flags for the single unity translation unit.
+-# Included from kernel/Kbuild.
+-
+-CFLAGS_core/init.o += $(call cc-option, -Wno-declaration-after-statement)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-implicit-function-declaration)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-missing-prototypes)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-strict-prototypes)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-int-conversion)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-int-to-pointer-cast)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-pointer-to-int-cast)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-unused-variable)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-unused-function)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-unused-label)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-format)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-macro-redefined)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-incompatible-pointer-types-discards-qualifiers)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-discarded-qualifiers)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-deprecated-octal-literals)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-constant-logical-operand)
+-CFLAGS_core/init.o += $(call cc-option, -Wno-alloca)
+-
+-# dont be too strict
+-CFLAGS_REMOVE_core/init.o += -Werror
+-
+-# so we can see stack use atleast, as we disable all stack safety here
+-CFLAGS_core/init.o += $(call cc-option, -Wframe-larger-than=1024)
+-
+-# to make sure we can use builtins
+-CFLAGS_REMOVE_core/init.o += -fno-builtin
+-
+-# Os to O2, we dont care for anything else. O3 vs O2 codegen on hotpath is same.
+-ifeq ($(CONFIG_CC_OPTIMIZE_FOR_SIZE),y)
+-CFLAGS_REMOVE_core/init.o += -Oz
+-CFLAGS_REMOVE_core/init.o += -Os
+-CFLAGS_core/init.o += -O2
+-endif
+-
+-# attempt to enable gnu11 up to gnu2y
+-# we skip gnu2x here due to its inconsistency
+-CFLAGS_core/init.o += $(call cc-option, -std=gnu11)
+-CFLAGS_core/init.o += $(call cc-option, -std=gnu17)
+-CFLAGS_core/init.o += $(call cc-option, -std=gnu23)
+-CFLAGS_core/init.o += $(call cc-option, -std=gnu2y)
+-
+-# always inline atomics
+-# clang and gcc CAN try to drop a runtime C11 atomics detector
+-# https://github.com/llvm/llvm-project/blob/main/llvm/test/CodeGen/AArch64/atomic-ops.ll
+-# however this is problematic to us as those cannot be linked to the kernel (e.g. __aarch64_cas4_acq, __aarch64_cas4_rel)
+-# so for LKM they just get plain ARMv8.0 atomics, not LSE / LSE2, even when the device is capable of LSE.
+-ifeq ($(CONFIG_ARM64),y)
+-CFLAGS_core/init.o += $(call cc-option, -mno-outline-atomics)
+-endif
+-
+-# Optional: for LKM users, I recommend users to build it themselves with optimizations.
+-# you can get optimized codegen especially around atomics.
+-# hint: decode your own /proc/cpuinfo and check it here https://github.com/llvm/llvm-project/blob/main/llvm/lib/TargetParser/Host.cpp
+-# comment it out and put your cpu / arch here
+-# CFLAGS_core/init.o += -mcpu=cortex-a76 -mtune=cortex-a76
+-
+-ifneq ($(CONFIG_KSU_DEBUG),y)
+-# strip, remove tracing / profiling
+-# comment out if proper backtrace is needed
+-CFLAGS_core/init.o += -g0 -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer
+-CFLAGS_core/init.o += $(call cc-option, -momit-leaf-frame-pointer)
+-
+-# no profiling
+-CFLAGS_REMOVE_core/init.o += $(CC_FLAGS_FTRACE)
+-CFLAGS_REMOVE_core/init.o += -pg
+-
+-# no need for stack init
+-CFLAGS_REMOVE_core/init.o += -ftrivial-auto-var-init=pattern
+-CFLAGS_REMOVE_core/init.o += -ftrivial-auto-var-init=zero
+-CFLAGS_REMOVE_core/init.o += -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang
+-
+-# if cflags can be macro'd, this will be called 'TRUST_ME'
+-CFLAGS_core/init.o += -fno-stack-protector -fno-stack-check
+-CFLAGS_REMOVE_core/init.o += -fsanitize=shadow-call-stack
+-endif # CONFIG_KSU_DEBUG
+diff --git a/kernel/kbuild-config/compat.mk b/kernel/kbuild-config/compat.mk
+deleted file mode 100644
+index 645e8076e73536b31d106200fb13c0f7d2449271..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/compat.mk
++++ /dev/null
+@@ -1,54 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# Kernel API compatibility probes for the unity build.
+-# Each probe inspects the target kernel's own headers/sources, so vendor
+-# backports are detected even when LINUX_VERSION_CODE is unchanged.
+-# Included from kernel/Kbuild.
+-
+-ifeq ($(shell grep -q " current_sid(void)" $(srctree)/security/selinux/include/objsec.h; echo $$?),0)
+-CFLAGS_core/init.o += -DKSU_COMPAT_HAS_CURRENT_SID
+-endif
+-
+-ifeq ($(shell grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h; echo $$?),0)
+-CFLAGS_core/init.o += -DKSU_COMPAT_HAS_SELINUX_STATE
+-endif
+-
+-# 3.10/4.4 put_entry() copies without checking fp->len; 4.14+ rejects an
+-# undersized buffer.  The legacy serializer uses this to choose between a
+-# retry-only path and a guarded first attempt.
+-ifeq ($(shell grep -q "if (len > fp->len)" $(srctree)/security/selinux/ss/policydb.h 2>/dev/null; echo $$?),0)
+-CFLAGS_core/init.o += -DKSU_COMPAT_POLICY_WRITE_BOUNDS
+-endif
+-
+-# UL, look for iterate_dir on fs/readdir.c
+-ifeq ($(shell grep -q "^int iterate_dir" $(srctree)/fs/readdir.c 2>/dev/null; echo $$?),0)
+-$(info -- KernelSU/compat: iterate_dir found!)
+-CFLAGS_core/init.o += -DKSU_HAS_ITERATE_DIR
+-endif
+-
+-ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
+-CFLAGS_core/init.o += -DKSU_TYPE_VAL_TO_STRUCT
+-endif
+-
+-# half-assed-backport from 5.1
+-ifeq ($(shell grep -q "struct type_datum \*\*type_val_to_struct_array;" $(srctree)/security/selinux/ss/policydb.h; echo $$?),0)
+-CFLAGS_core/init.o += -DKSU_TYPE_VAL_TO_STRUCT_ARRAY
+-endif
+-
+-# branch link hook vfs_statx, this newer version uses struct filename
+-ifeq ($(shell grep "int vfs_statx" $(srctree)/fs/stat.c 2>/dev/null | grep -q "struct filename" 2>/dev/null; echo $$?),0)
+-# $(info -- KernelSU/compat: vfs_statx has struct filename argument!)
+-CFLAGS_core/init.o += -DKSU_HAS_VFS_STATX2
+-endif
+-
+-# branch link hook, do_faccessat
+-ifeq ($(shell grep "long do_faccessat" $(srctree)/fs/open.c 2>/dev/null | grep -q "flags" 2>/dev/null; echo $$?),0)
+-# $(info -- KernelSU/compat: do_faccessat has flags argument!)
+-CFLAGS_core/init.o += -DKSU_HAS_FACCESSAT2
+-endif
+-
+-# UL, look for read_iter on f_op struct
+-ifeq ($(shell grep -q "read_iter" $(srctree)/include/linux/fs.h 2>/dev/null; echo $$?),0)
+-$(info -- KernelSU/compat: f_op->read_iter found!)
+-CFLAGS_core/init.o += -DKSU_HAS_FOP_READ_ITER
+-endif
+diff --git a/kernel/kbuild-config/kpm.mk b/kernel/kbuild-config/kpm.mk
+deleted file mode 100644
+index 8ffe09ad4c94e05d834fa336deeb72ff8520f6d3..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/kpm.mk
++++ /dev/null
+@@ -1,63 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# KPM build gate and kernel-structure probes.
+-# Vendor backports may change these fields independently of
+-# LINUX_VERSION_CODE, so inspect the actual target headers.
+-# Included from kernel/Kbuild.
+-
+-# KPM is built on 3.10+; older kernels compile it out regardless of CONFIG_KPM
+-# (see KSU_CAN_USE_KPM in kernel_compat.h).
+-KPM_KERNEL_OK := $(shell test \( $(VERSION) -gt 3 -o \( $(VERSION) -eq 3 -a $(PATCHLEVEL) -ge 10 \) \) ; echo $$?)
+-ifeq ($(CONFIG_KPM), y)
+-ifeq ($(KPM_KERNEL_OK), 0)
+-$(info -- KPM is enabled)
+-else
+-$(info -- KPM is disabled: requires Linux 3.10+)
+-endif
+-else
+-$(info -- KPM is disabled)
+-endif
+-
+-ksu_netlink_cfg := $(shell sed -n '/struct netlink_kernel_cfg {/,/^};/p' $(srctree)/include/linux/netlink.h)
+-ifneq ($(findstring cb_mutex,$(ksu_netlink_cfg)),)
+-ccflags-y += -DKSU_NETLINK_CFG_HAS_CB_MUTEX=1
+-endif
+-ifneq ($(findstring compare,$(ksu_netlink_cfg)),)
+-ccflags-y += -DKSU_NETLINK_CFG_HAS_COMPARE=1
+-endif
+-ifneq ($(findstring unbind,$(ksu_netlink_cfg)),)
+-ccflags-y += -DKSU_NETLINK_CFG_HAS_UNBIND=1
+-endif
+-
+-ifeq ($(shell sed -n '/struct vm_operations_struct {/,/^};/p' $(srctree)/include/linux/mm.h | grep -q "name"; echo $$?),0)
+-ccflags-y += -DKSU_VM_OPS_HAS_NAME=1
+-endif
+-
+-ksu_mnt_ns := $(shell sed -n '/struct mnt_namespace {/,/^};/p' $(srctree)/fs/mount.h)
+-ifneq ($(findstring struct ns_common,$(ksu_mnt_ns)),)
+-ccflags-y += -DKSU_MNT_NS_HAS_NS=1
+-endif
+-ifeq ($(shell sed -n '/struct mnt_namespace {/,/^};/p' $(srctree)/fs/mount.h | grep -Eq '\bmounts\b'; echo $$?),0)
+-ccflags-y += -DKSU_MNT_NS_HAS_MOUNTS=1
+-endif
+-ifeq ($(shell sed -n '/struct mnt_namespace {/,/^};/p' $(srctree)/fs/mount.h | grep -Eq '\bseq\b'; echo $$?),0)
+-ccflags-y += -DKSU_MNT_NS_HAS_SEQ=1
+-endif
+-ifeq ($(shell sed -n '/struct mnt_namespace {/,/^};/p' $(srctree)/fs/mount.h | grep -Eq '\bcount\b'; echo $$?),0)
+-ccflags-y += -DKSU_MNT_NS_HAS_COUNT=1
+-endif
+-
+-ksu_kprobe := $(shell sed -n '/struct kprobe {/,/^};/p' $(srctree)/include/linux/kprobes.h)
+-ifneq ($(findstring fault_handler,$(ksu_kprobe)),)
+-ccflags-y += -DKSU_KPROBE_HAS_FAULT_HANDLER=1
+-endif
+-
+-ifeq ($(shell grep -q "thread_pid" $(srctree)/include/linux/sched.h; echo $$?),0)
+-ccflags-y += -DKSU_TASK_HAS_THREAD_PID=1
+-endif
+-ifeq ($(shell grep -q "void.*security;" $(srctree)/include/linux/sched.h; echo $$?),0)
+-ccflags-y += -DKSU_TASK_HAS_SECURITY=1
+-endif
+-ifeq ($(shell grep -q "struct seccomp seccomp" $(srctree)/include/linux/sched.h; echo $$?),0)
+-ccflags-y += -DKSU_TASK_HAS_SECCOMP=1
+-endif
+diff --git a/kernel/kbuild-config/manager.mk b/kernel/kbuild-config/manager.mk
+deleted file mode 100644
+index 6087c72cfbae189fc894a650936324d646481a23..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/manager.mk
++++ /dev/null
+@@ -1,16 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# Manager package and signature identity compiled into KernelSU.
+-# Included from kernel/Kbuild.
+-
+-KSU_PACKAGE_NAME := com.sukisu.nova
+-KSU_EXPECTED_SIZE := 0x35c
+-KSU_EXPECTED_HASH := 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
+-
+-$(info -- KernelSU Manager package name: $(KSU_PACKAGE_NAME))
+-$(info -- KernelSU Manager signature size: $(KSU_EXPECTED_SIZE))
+-$(info -- KernelSU Manager signature hash: $(KSU_EXPECTED_HASH))
+-
+-CFLAGS_core/init.o += -DKSU_PACKAGE_NAME=\"$(KSU_PACKAGE_NAME)\"
+-CFLAGS_core/init.o += -DEXPECTED_SIZE=$(KSU_EXPECTED_SIZE)
+-CFLAGS_core/init.o += -DEXPECTED_HASH=\"$(KSU_EXPECTED_HASH)\"
+diff --git a/kernel/kbuild-config/susfs.mk b/kernel/kbuild-config/susfs.mk
+deleted file mode 100644
+index b9e192b2c6e14482cbf237f3fd71c9926cc495b2..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/susfs.mk
++++ /dev/null
+@@ -1,16 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# SUSFS integration banner and version detection.
+-# Included from kernel/Kbuild.
+-
+-ifeq ($(shell test -e $(srctree)/fs/susfs.c; echo $$?),0)
+-$(eval SUSFS_VERSION=$(shell cat $(srctree)/include/linux/susfs.h | grep -E '^#define SUSFS_VERSION' | cut -d' ' -f3 | sed 's/"//g'))
+-$(info )
+-$(info -- SUSFS_VERSION: $(SUSFS_VERSION))
+-else
+-$(info -- You have not integrated susfs in your kernel yet.)
+-$(info -- Read: https://gitlab.com/simonpunk/susfs4ksu)
+-ifeq ($(CONFIG_KSU_SUSFS),y)
+-$(warning -- CONFIG_KSU_SUSFS is enabled but $(srctree)/fs/susfs.c does not exist, build will fail)
+-endif
+-endif
+diff --git a/kernel/kbuild-config/version.mk b/kernel/kbuild-config/version.mk
+deleted file mode 100644
+index 7c7d9cd998d5b7a8bed6cade470f2f1d2342821f..0000000000000000000000000000000000000000
+--- b/kernel/kbuild-config/version.mk
++++ /dev/null
+@@ -1,65 +0,0 @@
+-# SPDX-License-Identifier: GPL-2.0-only
+-#
+-# Build identity, upstream kernel version/type and the hook mode banner.
+-# Included from kernel/Kbuild after MDIR is resolved.
+-
+-REPO_OWNER  := shirkneko
+-REPO_NAME   := SukiSU
+-REPO_BRANCH := main
+-
+-VERSION_BASE   := 30000
+-VERSION_OFFSET := 996
+-
+-GIT_BIN  := /usr/bin/env PATH="$$PATH":/usr/bin:/usr/local/bin git
+-CURL_BIN := /usr/bin/env PATH="$$PATH":/usr/bin:/usr/local/bin curl
+-
+-KSU_SRC := $(if $(filter $(srctree),$(src)),$(src),$(srctree)/$(src))
+-KSU_SRC := $(if $(wildcard $(KSU_SRC)/../.git),$(KSU_SRC),$(MDIR))
+-
+-git_short_sha    = $(shell cd $(KSU_SRC) && $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null)
+-# CI checks out a detached commit, where `rev-parse --abbrev-ref HEAD` reports
+-# the literal "HEAD". Fall back to the ref the runner was triggered for, then to
+-# any local/remote-tracking branch pointing at the checked-out commit.
+-git_branch       = $(if $(strip $(KSU_BUILD_REF)),$(KSU_BUILD_REF),$(shell cd $(KSU_SRC) && b=$$($(GIT_BIN) rev-parse --abbrev-ref HEAD 2>/dev/null) || b=; if [ -z "$$b" ] || [ "$$b" = HEAD ]; then b=$${GITHUB_HEAD_REF:-$${GITHUB_REF_NAME:-$${CI_COMMIT_REF_NAME:-$${BRANCH_NAME:-}}}}; fi; if [ -z "$$b" ] || [ "$$b" = HEAD ]; then b=$$($(GIT_BIN) for-each-ref --points-at HEAD --format='%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null | sed 's|^origin/||' | grep -v '^HEAD$$' | head -n1); fi; printf '%s' "$${b:-unknown}"))
+-git_commit_count = $(shell cd $(KSU_SRC) && { $(GIT_BIN) rev-list --count $(REPO_BRANCH) 2>/dev/null || $(GIT_BIN) rev-list --count origin/$(REPO_BRANCH) 2>/dev/null; })
+-git_latest_tag   = $(shell cd $(KSU_SRC) && $(GIT_BIN) describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')
+-
+-$(shell cd $(KSU_SRC) 2>/dev/null && [ -f ../.git/shallow ] && $(GIT_BIN) fetch --unshallow 2>/dev/null)
+-
+-RELEASE_API_BASE := https://git.zako.shirkneko.top:20004/api/v1/repos/$(REPO_OWNER)/$(REPO_NAME)
+-KSU_RELEASE_VER  := $(shell $(CURL_BIN) -s "$(RELEASE_API_BASE)/releases/latest" 2>/dev/null | grep -o '"tag_name":"[^"]*"' | head -1 | cut -d'"' -f4 | sed 's/^v//')
+-RELEASE_COMMITS  := $(shell $(CURL_BIN) -s -D - -o /dev/null "$(RELEASE_API_BASE)/commits?sha=$(REPO_BRANCH)&limit=1" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\([0-9]*\).*/\1/p')
+-LOCAL_COUNT     := $(if $(RELEASE_COMMITS),$(RELEASE_COMMITS),$(git_commit_count))
+-KSU_VERSION     := $(if $(LOCAL_COUNT),$(shell expr $(VERSION_BASE) + $(LOCAL_COUNT) + $(VERSION_OFFSET)),$(VERSION_BASE))
+-VERSION_TAG     := $(or $(KSU_RELEASE_VER),$(git_latest_tag),3.0.0)
+-KSU_VERSION_FULL := $(if $(call git_short_sha),v$(VERSION_TAG)-$(call git_short_sha)@$(call git_branch),v$(VERSION_TAG)-$(REPO_NAME)-unknown@unknown)
+-$(info -- $(REPO_NAME) version: $(KSU_VERSION) [$(KSU_VERSION_FULL)])
+-
+-CFLAGS_core/init.o += -DKSU_VERSION=$(KSU_VERSION)
+-CFLAGS_core/init.o += -DKSU_VERSION_FULL=\"$(KSU_VERSION_FULL)\"
+-
+-KERNEL_VERSION := $(VERSION).$(PATCHLEVEL)
+-KERNEL_TYPE := Non-GKI
+-# Check for GKI 2.0 (5.10+ or 6.x+)
+-ifneq ($(shell test \( $(VERSION) -ge 5 -a $(PATCHLEVEL) -ge 10 \) -o $(VERSION) -ge 6; echo $$?),0)
+-# Check for GKI 1.0 (5.4)
+-ifeq ($(shell test $(VERSION)-$(PATCHLEVEL) = 5-4; echo $$?),0)
+-KERNEL_TYPE := GKI 1.0
+-endif
+-else
+-KERNEL_TYPE := GKI 2.0
+-endif
+-$(info -- KERNEL_VERSION: $(KERNEL_VERSION))
+-$(info -- KERNEL_TYPE: $(KERNEL_TYPE))
+-
+-ifeq ($(CONFIG_KSU_SUSFS), y)
+-$(info -- $(REPO_NAME): using SUSFS_INLINE_HOOK)
+-else ifeq ($(CONFIG_KSU_HACK_ARM64_BRANCH_LINK), y)
+-$(info -- $(REPO_NAME): using ARM64_BRANCH_LINK)
+-else ifeq ($(CONFIG_KSU_TAMPER_SYSCALL_TABLE), y)
+-$(info -- $(REPO_NAME): using TAMPER_SYSCALL_TABLE)
+-else ifeq ($(CONFIG_KSU_KPROBES_KSUD), y)
+-$(info -- $(REPO_NAME): using KPROBES_KSUD)
+-else
+-$(info -- $(REPO_NAME): using Unknown)
+-endif
+diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+index 06c5f4886193e1e9c3fbec54e8d45c3b37762116..0f49516543d13d44ac574cca829b2c551a446ef2 100644
+--- b/kernel/kernel_compat.h
++++ a/kernel/kernel_compat.h
+@@ -14,18 +14,12 @@
+ #ifndef __KSU_H_KERNEL_COMPAT
+ #define __KSU_H_KERNEL_COMPAT
+ 
+-/* 3.10 compat: get_random_u32() only exists since 4.11 */
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 11, 0) && !defined(get_random_u32)
+-#include <linux/random.h>
+-#define get_random_u32() ((u32)get_random_int())
+-#endif
+-
+ #if LINUX_VERSION_CODE < KERNEL_VERSION (4, 18, 0)
++#include "external/linux_overflow.h"
+-#include "compat/linux_overflow.h"
+ #endif
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION (3, 9, 0)
++#include "external/linux_hashtable.h"
+-#include "compat/linux_hashtable.h"
+ #endif
+ 
+ #ifndef READ_ONCE
+@@ -36,11 +30,6 @@
+ #define WRITE_ONCE(x, y) (*(volatile typeof(x) __may_alias *)&(x) = (typeof(x) __may_alias)(y))
+ #endif
+ 
+-/* 3.10/4.4 do not provide u64_to_user_ptr(); KPM uses the 64-bit handle ABI. */
+-#ifndef u64_to_user_ptr
+-#define u64_to_user_ptr(x) ((void __user *)(uintptr_t)(x))
+-#endif
+-
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0) && !defined(smp_store_release)
+ #define smp_store_release(p, v)	do { smp_mb(); WRITE_ONCE(*p, v); } while (0)
+ #endif
+@@ -363,13 +352,13 @@ struct ksu_static_key_true_false { struct static_key key; };
+ #endif
+ 
+ /*
++ * KPM (extension/kpm) relies on kernel interfaces that are only supported
++ * on 5.10+. Compile its call sites out entirely below that, regardless of
++ * CONFIG_KPM, so 3.x/4.x/5.4 trees never pull in its headers, code or
++ * runtime hooks. CPU spoof is not gated: cpu_spoof.c selects the kernel
++ * ABI it needs per version and works back to 3.4.
+- * KPM (extension/kpm) relies on kernel interfaces that are supported from
+- * 3.10 onwards.  Compile its call sites out below that, regardless of
+- * CONFIG_KPM, so older trees never pull in its headers, code or runtime
+- * hooks.  CPU spoof is not gated: cpu_spoof.c selects the kernel ABI it needs
+- * per version and works back to 3.4.
+  */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+ #define KSU_CAN_USE_KPM
+ #endif
+ 
+diff --git a/kernel/ksu.c b/kernel/ksu.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f0c30c47954d8b35e76a402f103ba33b74e5930
+--- /dev/null
++++ a/kernel/ksu.c
+@@ -0,0 +1,426 @@
++#ifdef MODULE
++#ifndef CONFIG_ARM64
++#error "LKM is only supported on ARM64!"
++#endif
++
++// for OOT builds like on ddk, just enable everything
++#ifndef CONFIG_KSU_HEURISTIC_IN_TREE_BUILD
++	// #define LSM_USES_BRANCH_LINK 1
++	#define CONFIG_KSU_LSM_SECURITY_HOOKS 1
++	#define CONFIG_KSU_HACK_ARM64_BRANCH_LINK 1
++	#define CONFIG_KSU_FEATURE_ADBROOT 1
++	#define CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED 1
++#endif // CONFIG_KSU_HEURISTIC_IN_TREE_BUILD
++
++// for in-tree, this has to be detected
++#ifndef CONFIG_KALLSYMS_ALL
++#error "LKM requires KALLSYMS_ALL!"
++#endif
++#endif // MODULE
++
++#include "kernel_includes.h"
++
++// selinux includes
++#include "avc_ss.h"
++#include "objsec.h"
++#include "ss/services.h"
++#include "ss/symtab.h"
++#include "xfrm.h"
++#ifndef KSU_COMPAT_USE_SELINUX_STATE
++#include "avc.h"
++#endif
++
++// uapi
++#include "include/uapi/app_profile.h"
++#include "include/uapi/feature.h"
++#include "include/uapi/selinux.h"
++#include "include/uapi/supercall.h"
++#include "include/uapi/sulog.h"
++#include "include/uapi/manager.h"
++#include "include/uapi/extension.h"
++
++// includes
++#include "include/arch.h"
++#include "include/klog.h"
++#include "include/ksu.h"
++
++// kernel compat
++#include "kernel_compat.h"
++#include "include/util.h"
++
++#include "policy/app_profile.h"
++#include "policy/allowlist.h"
++#include "policy/feature.h"
++#include "manager/apk_sign.h"
++#include "manager/manager_identity.h"
++#include "manager/throne_tracker.h"
++#include "supercall/internal.h"
++#include "supercall/supercall.h"
++#include "infra/su_mount_ns.h"
++#include "infra/file_wrapper.h"
++#include "infra/event_queue.h"
++#include "feature/adb_root.h"
++#include "feature/kernel_umount.h"
++#include "feature/selinux_hide.h"
++#include "feature/shell_su_adb_only.h"
++#include "feature/sucompat.h"
++#include "feature/sulog.h"
++#include "preinit/preinit.h"
++#include "runtime/ksud_boot.h"
++#include "runtime/ksud.h"
++#include "sulog/event.h"
++#include "sulog/fd.h"
++
++#include "selinux/selinux.h"
++#include "selinux/sepolicy.h"
++
++#ifdef CONFIG_KSU_DISABLE_32BIT_HOOKS
++#undef CONFIG_COMPAT
++#endif
++
++// syscall table defs and patcher
++#include "downstream/syscall_table_common.h"
++#include "downstream/vmap_patch.h"
++
++#ifdef CONFIG_KALLSYMS
++#include "external/chibihash64.h"
++#include "downstream/kallsyms_common.h"
++#else
++#define find_kernel_symbol_exact(...) ({ 0x0; })
++#define ksu_lookup_kernel_symbols(...) ({ -ENOSYS; })
++#endif
++
++#ifdef CONFIG_ARM64
++#include "downstream/arm64_branch_patch.h"
++#include "downstream/arm64_syscall_table_mirror.h"
++#include "downstream/arm64_tiny_trampoline.h"
++#endif
++
++#ifdef CONFIG_KPROBES
++#include "downstream/kprobes_common.h"
++#endif
++
++#include "downstream/slow_avc_audit_defs.h"
++#include "downstream/tiny_sulog.h"
++#include "downstream/toolkit.h"
++
++#ifdef CONFIG_KSU_HOSTSREDIRECT
++#include "downstream/ksu_hostsredirect.h"
++#endif
++
++#include "extension/extension.h"
++#include "extension/cpu_spoof.h"
++#include "extension/umount_paths.h"
++#include "extension/dynamic_manager.h"
++#ifdef KSU_CAN_USE_KPM
++#include "extension/kpm.h"
++#include "extension/kpm/kpm.h"
++#include "extension/kpm/compact.h"
++#include "extension/kpm/super_access.h"
++#endif
++#include "extension/dynamic_sig_fallback.h"
++#include "extension/susfs_extension.h"
++#include "extension/version_spoof.h"
++#include "feature/uts_spoof.h"
++#include "feature/mount_hide.h"
++#include "feature/avc_spoof.h"
++
++// unity build
++#include "extension/extension.c"
++#include "extension/cpu_spoof.c"
++#include "extension/umount_paths.c"
++#include "extension/dynamic_manager.c"
++#ifdef KSU_CAN_USE_KPM
++#include "extension/kpm.c"
++#include "extension/kpm/kpm.c"
++#include "extension/kpm/compact.c"
++#include "extension/kpm/super_access.c"
++#endif
++#include "extension/dynamic_sig_fallback.c"
++#include "extension/susfs_extension.c"
++#include "extension/version_spoof.c"
++#include "feature/avc_spoof.c"
++#include "feature/uts_spoof.c"
++#include "feature/mount_hide.c"
++
++#include "policy/allowlist.c"
++#include "policy/app_profile.c"
++#include "policy/feature.c"
++#include "manager/apk_sign.c"
++#include "manager/pkg_observer.c"
++#include "manager/throne_tracker.c"
++
++#include "supercall/perm.c"
++#include "supercall/dispatch.c"
++#include "supercall/supercall.c"
++
++#include "infra/su_mount_ns.c"
++#include "infra/file_wrapper.c"
++#include "infra/event_queue.c"
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0) && defined(CONFIG_KALLSYMS_ALL) && defined(CONFIG_MODULES)
++#define KSU_CAN_USE_MODULE_BLACKLIST
++#include "feature/module_blacklist.h"
++#include "feature/module_blacklist.c"
++#endif
++
++#ifndef KSU_NO_PREINIT
++#include "preinit/runner/runner_xxd.h"
++#include "preinit/preinit.c"
++#endif
++
++#include "feature/adb_root.c"
++#include "feature/kernel_umount.c"
++#if defined(CONFIG_ARM64) && defined(CONFIG_KALLSYMS)
++#include "feature/selinux_hide_arm64.c"
++#endif
++#include "feature/selinux_hide.c"
++#include "feature/shell_su_adb_only.c"
++#include "feature/sucompat.c"
++#include "feature/sulog.c"
++#include "runtime/boot_event.c"
++#include "runtime/ksud_integration.c"
++
++#include "sulog/event.c"
++#include "sulog/fd.c"
++
++#include "hook/setuid_hook.c"
++
++#ifdef CONFIG_KSU_LSM_SECURITY_HOOKS
++	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0) || defined(LSM_USES_BRANCH_LINK)
++	#include "hook/lsm_hooks_static.c"
++	#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0)
++	#include "hook/lsm_hooks_list.c"
++	#else
++	#include "hook/lsm_hooks_ultralegacy.c"
++	#endif
++#else
++	#include "hook/lsm_hooks_manual.c"
++#endif
++
++#include "selinux/selinux.c"
++#include "selinux/sepolicy.c"
++#include "selinux/rules.c"
++
++#ifdef CONFIG_KSU_TAMPER_SYSCALL_TABLE
++#ifdef CONFIG_ARM64
++	#include "hook/syscall_table_hook_arm64.c"
++#elif defined(CONFIG_ARM)
++	#include "hook/syscall_table_hook_arm.c"
++#endif
++#endif /* CONFIG_KSU_TAMPER_SYSCALL_TABLE */
++
++#ifdef CONFIG_KSU_HACK_ARM64_BRANCH_LINK
++#undef syscall_table_sucompat_enable
++#undef syscall_table_sucompat_disable
++#include "hook/syscall_table_hook_arm64.c"
++#include "hook/branch_link_hook_arm64.c"
++#endif
++
++// track backports and other quirks here
++// ref: kernel_compat.c, Makefile
++// yes looks nasty
++#if defined(CONFIG_KSU_DEBUG)
++	#define FEAT_1 " +debug"
++#else
++	#define FEAT_1 ""
++#endif
++#if defined(CONFIG_KSU_EXTRAS)
++	#define FEAT_2 " +extras"
++#else
++	#define FEAT_2 ""
++#endif
++#if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++	#define FEAT_3 " +syscall_table_hook"
++#else
++	#define FEAT_3 ""
++#endif
++#if !defined(CONFIG_KSU_LSM_SECURITY_HOOKS)
++	#define FEAT_4 " -lsm_hooks"
++#else
++	#define FEAT_4 ""
++#endif
++#if defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
++	#define FEAT_5 " +arm64_branch_link"
++#else
++	#define FEAT_5 ""
++#endif
++#if defined(KSU_COMPAT_HAS_EXPORTED_POLICY_RWLOCK)
++	#define FEAT_6 " +policy_rwlock"
++#else
++	#define FEAT_6 ""
++#endif
++#if defined(MODULE)
++	#define FEAT_7 " +lkm"
++#else
++	#define FEAT_7 ""
++#endif
++#if defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++	#define FEAT_8 " +susfs_inline_hook"
++#else
++	#define FEAT_8 ""
++#endif
++
++#define EXTRA_FEATURES FEAT_1 FEAT_2 FEAT_3 FEAT_4 FEAT_5 FEAT_6 FEAT_7 FEAT_8
++
++static inline void ksu_print_build_info(void)
++{
++	pr_info("Initialized on: %s (%s)%s\n", UTS_RELEASE, UTS_MACHINE, EXTRA_FEATURES);
++
++#if defined(__VERSION__) && defined(__STDC_VERSION__)
++#if defined(__clang_version__)
++	pr_info("Built with: Clang %d.%d.%d w/ stdc: %ld\n", __clang_major__, __clang_minor__, __clang_patchlevel__, __STDC_VERSION__);
++#else
++	pr_info("Built with: GCC %s w/ stdc: %ld\n", __VERSION__, __STDC_VERSION__);
++#endif
++#endif
++
++}
++
++static char *spoof_version = NULL;
++static char *spoof_release = NULL;
++
++static int __init kernelsu_init(void)
++{
++	pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_PACKAGE_NAME "\n");
++	ksu_print_build_info();
++
++#ifdef CONFIG_KSU_DEBUG
++	pr_alert("*************************************************************");
++	pr_alert("**     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **");
++	pr_alert("**                                                         **");
++	pr_alert("**         You are running KernelSU in DEBUG mode          **");
++	pr_alert("**                                                         **");
++	pr_alert("**     NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE NOTICE    **");
++	pr_alert("*************************************************************");
++#endif
++	if (allow_shell)
++		pr_alert("shell is allowed at init!");
++
++	ksu_cred = prepare_creds();
++	if (!ksu_cred) {
++		pr_err("prepare cred failed!\n");
++		return -ENOSYS;
++	}
++
++	if (spoof_release || spoof_version) {
++        ksu_spoof_version(spoof_release, spoof_version);
++    }
++
++#ifdef CONFIG_KSU_SUSFS
++	// prepare susfs_extra_works and the sdcard monitor state before any
++	// inline hook can reach us
++	susfs_init();
++#endif
++
++	// register features
++	ksu_feature_init();
++	ksu_extension_init();
++	ksu_extension_register_all();
++	ksu_sucompat_init();
++	ksu_kernel_umount_init();
++	ksu_mount_hide_init();
++	ksu_sulog_init();
++#ifdef CONFIG_KSU_FEATURE_ADBROOT
++	ksu_adb_root_init();
++#endif
++	ksu_selinux_hide_init();
++	ksu_avc_spoof_init();
++	ksu_shell_su_adb_only_init();
++
++	ksu_supercalls_init();
++
++	ksu_allowlist_init();
++	// dynamic manager must be loaded before throne tracker, as throne tracker may depend on it
++	ksu_dynamic_manager_load();
++	ksu_sig_fallback_init();
++	ksu_throne_tracker_init();
++	ksu_ksud_init();
++	ksu_file_wrapper_init();
++	ksu_preinit_init();
++
++#ifdef CONFIG_KSU_TAMPER_SYSCALL_TABLE
++	ksu_syscall_table_hook_init();
++#endif
++
++#ifdef CONFIG_KSU_HACK_ARM64_BRANCH_LINK
++	ksu_branch_link_patch_init();
++#endif
++
++#ifdef KSU_CAN_USE_MODULE_BLACKLIST
++	ksu_module_blacklist_init(); // Block modules early, before vendor modules are loaded in second stage.
++#endif
++
++	ksu_lsm_hook_init();
++	return 0;
++}
++
++#if !defined(MODULE)
++device_initcall(kernelsu_init);
++#else
++
++#ifndef CONFIG_KSU_SHELL_HAS_SU_ALWAYS
++/**
++ * as per tiann/KernelSU ca2799c, lkm is allowed to flip this param post-compile.
++ * however this is also offerred to be overriden by a kconfig. so if kconfig is
++ * enabled, we must compile-out this option.
++ *
++ */
++module_param(allow_shell, bool, 0); 
++#endif
++
++module_param(spoof_release, charp, 0);
++module_param(spoof_version, charp, 0);
++
++static int __init kernelsu_lkm_init(void)
++{
++	kernelsu_init();
++
++	// list_del(&THIS_MODULE->list);
++	kobject_del(&THIS_MODULE->mkobj.kobj); // tiann/KernelSU fefb02e
++
++	if (current->pid == 1)
++		return 0;
++
++	ksu_late_loaded = true;
++
++	stop_init_rc_hook();
++	apply_kernelsu_rules();
++	cache_sid();
++	setup_ksu_cred();
++	escape_to_root_forced();
++
++	track_throne(false);
++	on_post_fs_data();
++	on_boot_completed();
++
++	ksu_feature_apply_forced();
++	kthread_run(ksu_disable_preinit_branch, nullptr, "kthread");
++
++	if (!!getenforce())
++		return 0;
++	pr_info("Permissive SELinux, enforcing\n");
++	setenforce(true);
++
++	return 0;
++}
++
++static void __exit kernelsu_lkm_exit(void)
++{
++	__builtin_trap();
++	__builtin_unreachable();
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++#endif
++
++module_init(kernelsu_lkm_init);
++module_exit(kernelsu_lkm_exit);
++#endif // MODULE
++
++MODULE_LICENSE("GPL");
++MODULE_AUTHOR("weishu");
++MODULE_DESCRIPTION("Android KernelSU");
+diff --git a/kernel/legacy/README.md b/kernel/legacy/README.md
+deleted file mode 100644
+index ef36bd405d7da56d4e4401ee68d5f7187ed4c0e5..0000000000000000000000000000000000000000
+--- b/kernel/legacy/README.md
++++ /dev/null
+@@ -1,12 +0,0 @@
+-# legacy
+-
+-Unreferenced code kept from earlier downstream merges. Nothing in this
+-directory is compiled or included by `core/init.c`; git history has the
+-full context if any of it is ever needed again.
+-
+-- `kp_ksud.c` — kretprobe-based `newfstat`/`fstat64` and `sys_reboot`
+-  experiment (superseded by the syscall/LSM hooks in `hook/`).
+-- `ksu_getpriority.h` — `getpriority` bitmap filter experiment.
+-- `module_blacklist.h`, `module_blacklist_kallsyms.h` — two older module
+-  blacklist implementations; `feature/module_blacklist.[ch]` is the
+-  supported one.
+diff --git a/kernel/legacy/kp_ksud.c b/kernel/downstream/deprecated/kp_ksud.c
+similarity index 100%
+rename to kernel/downstream/deprecated/kp_ksud.c
+rename from kernel/legacy/kp_ksud.c
+diff --git a/kernel/legacy/ksu_getpriority.h b/kernel/downstream/deprecated/ksu_getpriority.h
+similarity index 100%
+rename to kernel/downstream/deprecated/ksu_getpriority.h
+rename from kernel/legacy/ksu_getpriority.h
+diff --git a/kernel/legacy/module_blacklist.h b/kernel/downstream/deprecated/module_blacklist.h
+similarity index 100%
+rename to kernel/downstream/deprecated/module_blacklist.h
+rename from kernel/legacy/module_blacklist.h
+diff --git a/kernel/legacy/module_blacklist_kallsyms.h b/kernel/downstream/module_blacklist.h
+similarity index 100%
+rename to kernel/downstream/module_blacklist.h
+rename from kernel/legacy/module_blacklist_kallsyms.h
+diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
+index fea5ef58660bc38e022ef1e9419130e8b3f6b2f6..ca64639ab12fd5da22d539ddee3ababecb689cfe 100644
+--- b/kernel/manager/apk_sign.c
++++ a/kernel/manager/apk_sign.c
+@@ -90,21 +90,21 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned
+ 	if (certificate_size > INT_MAX || certificate_size > (u64)(certificates_end - *pos))
+ 		return false;
+ 
++#define CERT_MAX_LENGTH 1024
+ 	if (certificate_size != expected_size)
+ 		return false;
+ 
++	if (certificate_size > CERT_MAX_LENGTH) {
++		pr_info("cert length overlimit\n");
+-	if (certificate_size > KSU_APK_CERT_MAX_SIZE) {
+-		pr_info("cert length overlimit: %u > %u\n", certificate_size,
+-			KSU_APK_CERT_MAX_SIZE);
+ 		return false;
+ 	}
+ 
++	char *memory __offstack(CERT_MAX_LENGTH + SHA256_DIGEST_SIZE + SHA256_DIGEST_SIZE * 2 + 1);
+-	char *memory __offstack(certificate_size + SHA256_DIGEST_SIZE + SHA256_DIGEST_SIZE * 2 + 1);
+ 	char *cert = memory;
+ 	if (!read_exact(fp, cert, certificate_size, pos, certificates_end))
+ 		return false;
+ 
++	unsigned char *digest = cert + CERT_MAX_LENGTH;
+-	unsigned char *digest = cert + certificate_size;
+ 	if (ksu_sha256(cert, certificate_size, digest)) {
+ 		pr_info("sha256 error\n");
+ 		return false;
+diff --git a/kernel/manager/apk_sign.h b/kernel/manager/apk_sign.h
+index acc1f192cb1c15e6608855b73d0bd0aac390c96e..6346b7f5c17fe138f4fe917f7baa0fdd1c941f39 100644
+--- b/kernel/manager/apk_sign.h
++++ a/kernel/manager/apk_sign.h
+@@ -1,16 +1,6 @@
+ #ifndef __KSU_H_APK_V2_SIGN
+ #define __KSU_H_APK_V2_SIGN
+ 
+-/*
+- * Upper bound for the first DER-encoded certificate of an APK v2 signing
+- * block. A 1 KiB ceiling used to reject managers signed with 4096-bit RSA
+- * keys (their certificates are ~1.2 KiB), so budget for large keys and
+- * heavily extended certificates while keeping the read bounded.
+- * Shared by is_manager_apk() and the dynamic-manager registry so a
+- * cert_size accepted at registration can always be verified later.
+- */
+-#define KSU_APK_CERT_MAX_SIZE 8192U
+-
+ bool is_manager_apk(char *path);
+ int get_pkg_from_apk_dir_path(char *pkg, const char *path);
+ bool ksu_check_apk_signature(char *path, unsigned int size, const char *hash);
+diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
+index 6acac7158444e21ef795c2ca4579ed5e5ac2fe9e..ee46b149cd2de56734b9b66d3610ec9a611d2d73 100644
+--- b/kernel/selinux/selinux.c
++++ a/kernel/selinux/selinux.c
+@@ -10,7 +10,7 @@
+  * string-based comparison path; this degrades performance only and
+  * does not cause a functional failure.
+  */
++u32 ksu_su_sid __read_mostly = 0;
+-static u32 cached_su_sid __read_mostly = 0;
+ static u32 cached_zygote_sid __read_mostly = 0;
+ static u32 cached_init_sid __read_mostly = 0;
+ static u32 cached_adbd_sid __read_mostly = 0;
+@@ -18,7 +18,7 @@ u32 ksu_file_sid __read_mostly = 0;
+ 
+ static int transive_to_domain(const char *domain, struct cred *cred, bool clear_exec_sid)
+ {
++	u32 sid = 0;
+-	u32 sid;
+ 	int error;
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
+ 	struct task_security_struct *tsec;
+@@ -31,11 +31,9 @@ static int transive_to_domain(const char *domain, struct cred *cred, bool clear_
+ 		return -1;
+ 	}
+ 	error = security_secctx_to_secid(domain, strlen(domain), &sid);
++	if (error)
++		pr_err("security_secctx_to_secid %s -> sid: %d, error: %d\n", domain, sid, error);
++	else {
+-	if (error) {
+-		pr_info("security_secctx_to_secid %s -> sid: %d, error: %d\n", domain,
+-				sid, error);
+-	}
+-	if (!error) {
+ 		tsec->sid = sid;
+ 		tsec->create_sid = 0;
+ 		tsec->keycreate_sid = 0;
+@@ -126,12 +124,12 @@ void cache_sid(void)
+ {
+ 	int err;
+ 
++	err = security_secctx_to_secid(KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &ksu_su_sid);
+-	err = security_secctx_to_secid(KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &cached_su_sid);
+ 	if (err) {
+ 		pr_warn("Failed to cache kernel su domain SID: %d\n", err);
++		ksu_su_sid = 0;
+-		cached_su_sid = 0;
+ 	} else {
++		pr_info("Cached su SID: %u\n", ksu_su_sid);
+-		pr_info("Cached su SID: %u\n", cached_su_sid);
+ 	}
+ 
+ 	err = security_secctx_to_secid(ZYGOTE_CONTEXT, strlen(ZYGOTE_CONTEXT), &cached_zygote_sid);
+@@ -196,14 +194,19 @@ static bool is_sid_match(const struct cred *cred, u32 cached_sid, const char *fa
+ 	if (__security_secid_to_secctx(tsec->sid, &ctx)) {
+ 		return false;
+ 	}
++	if (!ctx.context || !ctx.len) {
++		__security_release_secctx(&ctx);
++		return false;
++	}
++	result = ctx.len == strlen(fallback_context) &&
++		 strncmp(fallback_context, ctx.context, ctx.len) == 0;
+-	result = strncmp(fallback_context, ctx.context, ctx.len) == 0;
+ 	__security_release_secctx(&ctx);
+ 	return result;
+ }
+ 
+ bool is_task_ksu_domain(const struct cred *cred)
+ {
++	return is_sid_match(cred, ksu_su_sid, KERNEL_SU_CONTEXT);
+-	return is_sid_match(cred, cached_su_sid, KERNEL_SU_CONTEXT);
+ }
+ 
+ bool is_ksu_domain(void)
+diff --git a/kernel/selinux/selinux.h b/kernel/selinux/selinux.h
+index f4110d3fa9d66482b6157a7a151c997881375204..7d8e8012b5ee10e388a4827e873b33c51469d496 100644
+--- b/kernel/selinux/selinux.h
++++ a/kernel/selinux/selinux.h
+@@ -41,6 +41,10 @@ void setup_ksu_cred();
+ void escape_to_root_for_adb_root();
+ 
+ extern u32 ksu_file_sid;
++extern u32 ksu_su_sid;
++
++/* Resolves legacy policy_rwlock/latest_granting symbols (no-op on 5.10+). */
++void ksu_selinux_policy_init(void);
+ 
+ #ifdef CONFIG_KSU_SUSFS
+ extern u32 susfs_ksu_sid;
+diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+index d171463335ae1823a93588fd05d14ce0f1969899..d0d673c80a8746c956d99a42924dececb76caab8 100644
+--- b/kernel/selinux/sepolicy.c
++++ a/kernel/selinux/sepolicy.c
+@@ -1248,7 +1248,6 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path,
+ 	return add_genfscon(db, fs_name, path, ctx);
+ }
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #include "ss/avtab.h"
+ #include "ss/constraint.h"
+ #include "ss/ebitmap.h"
+@@ -1256,93 +1255,178 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path,
+ #include "ss/policydb.h"
+ #include "ss/services.h"
+ 
++void ksu_policydb_destroy(struct policydb *db)
++{
++	policydb_destroy(db);
++}
++
++/*
++ * Policy file header layout:
++ *   u32 magic, u32 strlen("SE Linux"), char[8] "SE Linux", u32 policyvers,
++ *   u32 config.
++ * so the config word lives at byte 8 + 8 + 4 = 20.
++ */
++#define KSU_POLICY_CONFIG_OFFSET	20
++#define KSU_POLICY_MIN_SIZE		(4U * 1024U)
++#define KSU_POLICY_MAX_SIZE		(32U * 1024U * 1024U)
++#define KSU_POLICY_GROW_RETRIES		4
++
++#if defined(POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE) || defined(POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH)
++/*
++ * https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
++ * https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
++ *
++ * These kernels do not round trip the android specific config bits through
++ * policydb_write(), so restore the ones the live policy had.
++ */
++static void ksu_policydb_fixup_config(struct policydb *db, void *data, size_t serialized)
++{
++	u32 *config;
++
++	if (serialized < KSU_POLICY_CONFIG_OFFSET + sizeof(u32))
++		return;
++
++	config = (u32 *)((unsigned long)data + KSU_POLICY_CONFIG_OFFSET);
++
++#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
++	if (db->android_netlink_route)
++		*config |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
++#endif
++#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
++	if (db->android_netlink_getneigh)
++		*config |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
++#endif
++}
++#else
++static void ksu_policydb_fixup_config(struct policydb *db, void *data, size_t serialized)
+-void ksu_destroy_sepolicy(struct selinux_policy *pol)
+ {
+-	policydb_destroy(&pol->policydb);
+-	kfree(pol);
+ }
++#endif
+ 
++size_t ksu_policydb_size_hint(const struct policydb *db)
+-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+ {
+-	int ret;
+ 	size_t len;
++
++	/*
++	 * Some device policy db seems not marking type itself in
++	 * type_attr_map_array: policydb_read() adds each type to its own
++	 * attribute map, so db->len can be smaller than what re-serializing
++	 * the policy needs. Keep one ebitmap entry per type as slack.
++	 */
++	len = (size_t)db->len + (size_t)db->p_types.nprim * (sizeof(u32) + sizeof(u64));
++
++	if (len < KSU_POLICY_MIN_SIZE)
++		len = KSU_POLICY_MIN_SIZE;
++
++	return len;
++}
++
++/*
++ * Serialize db into a caller provided buffer.
++ *
++ * Deliberately allocation free: the legacy install path runs this with
++ * policy_rwlock held for reading, where sleeping (kvmalloc/policydb_read) is
++ * illegal. Returns the number of bytes written, or -EINVAL if the buffer is
++ * too small.
++ */
++ssize_t ksu_policydb_serialize(struct policydb *db, void *buf, size_t buflen)
++{
+-	struct selinux_policy *new_pol;
+-	void *data;
+ 	struct policy_file fp;
++	size_t serialized;
++
++	fp.data = buf;
++	fp.len = buflen;
++
++	if (policydb_write(db, &fp))
++		return -EINVAL;
+ 
++	serialized = buflen - fp.len;
++	ksu_policydb_fixup_config(db, buf, serialized);
++
++	return (ssize_t)serialized;
++}
+-	// Some device policy db seems not marking type itself in type_attr_map_array
+-	// policydb_read() adds each type to its own attribute map, so old_pol->policydb.len may be smaller
+-	// preserve one ebitmap entry for this condition to avoid trigger -EINVAL
+-	len = old_pol->policydb.len + (size_t)old_pol->policydb.p_types.nprim * (sizeof(u32) + sizeof(u64));
+ 
++/*
++ * Parse a serialized policy into an already zeroed policydb. Allocates the
++ * policy tables, so it must run in process context without any lock held.
++ */
++int ksu_policydb_parse(struct policydb *db, void *buf, size_t len)
++{
++	struct policy_file fp;
+-	data = vmalloc(len);
+-	if (!data) {
+-		pr_err("alloc policy buffer len %zu\n", len);
+-		ret = -ENOMEM;
+-		goto out_free_data;
+-	}
+ 
++	fp.data = buf;
+-	fp.data = data;
+ 	fp.len = len;
+ 
++	if (policydb_read(db, &fp))
++		return -EINVAL;
++
++	db->len = (unsigned int)len;
++
++	return 0;
++}
++
++/*
++ * Deep copy for callers that can guarantee the source db cannot be swapped
++ * while it is read (5.10+ keeps the policy alive through RCU).
++ */
++int ksu_policydb_dup(struct policydb *old_db, struct policydb *new_db)
++{
++	ssize_t serialized;
++	size_t cap;
++	void *data;
++	int grow, ret;
++
++	cap = ksu_policydb_size_hint(old_db);
++
++	for (grow = 0; grow < KSU_POLICY_GROW_RETRIES; grow++) {
++		data = kvmalloc(cap, GFP_KERNEL);
++		if (!data)
++			return -ENOMEM;
++
++		serialized = ksu_policydb_serialize(old_db, data, cap);
++		if (serialized >= 0) {
++			ret = ksu_policydb_parse(new_db, data, (size_t)serialized);
++			kvfree(data);
++			return ret;
+-	ret = policydb_write(&old_pol->policydb, &fp);
+-	if (ret) {
+-		pr_err("sepolicy: policydb_write: %d\n", ret);
+-		goto out_free_data;
+-	}
+-	len -= fp.len;
+-	// https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
+-	// https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
+-	// fixup config
+-	// 4*2+8+4
+-	static const size_t kConfigOff = 20;
+-	if (len >= kConfigOff + sizeof(u32)) {
+-		u32 *config_ptr = (u32 *)((unsigned long)data + kConfigOff);
+-		pr_info("old config: %u\n", *config_ptr);
+-	#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
+-		if (old_pol->policydb.android_netlink_route) {
+-			pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE\n");
+-			*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
+ 		}
++
++		kvfree(data);
++
++		if (cap > KSU_POLICY_MAX_SIZE / 2)
++			break;
++		cap *= 2;
+-	#endif
+-	#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
+-		if (old_pol->policydb.android_netlink_getneigh) {
+-			pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH\n");
+-			*config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
+-		}
+-	#endif
+-		pr_info("new config: %u\n", *config_ptr);
+ 	}
++
++	pr_err("sepolicy: policydb_write: buffer too small\n");
++
++	return -EINVAL;
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(KSU_COMPAT_HAS_SELINUX_POLICY_STRUCT)
++
++void ksu_destroy_sepolicy(struct selinux_policy *pol)
++{
++	policydb_destroy(&pol->policydb);
++	kfree(pol);
++}
++
++struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
++{
++	struct selinux_policy *new_pol;
++	int ret;
++
+-#endif
+ 	new_pol = kmemdup(old_pol, sizeof(*old_pol), GFP_KERNEL);
++	if (!new_pol)
++		return ERR_PTR(-ENOMEM);
++
+-	if (!new_pol) {
+-		ret = -ENOMEM;
+-		pr_err("sepolicy: dup old pol\n");
+-		goto out_free_data;
+-	}
+ 	memset(&new_pol->policydb, 0, sizeof(new_pol->policydb));
+ 
++	ret = ksu_policydb_dup(&old_pol->policydb, &new_pol->policydb);
++	if (ret < 0) {
++		kfree(new_pol);
++		return ERR_PTR(ret);
+-	// rewind fp
+-	fp.data = data;
+-	fp.len = len;
+-
+-	ret = policydb_read(&new_pol->policydb, &fp);
+-	if (ret) {
+-		pr_err("sepolicy: policydb_read: %d\n", ret);
+-		goto out_free_policydb;
+ 	}
+-	new_pol->policydb.len = len;
+-	kvfree(data);
+ 
+ 	return new_pol;
+-
+-out_free_policydb:
+-	kfree(new_pol);
+-
+-out_free_data:
+-	kvfree(data);
+-
+-	return ERR_PTR(ret);
+ }
+ #endif
+diff --git a/kernel/selinux/sepolicy.h b/kernel/selinux/sepolicy.h
+index 8ae79e3dc3b35f89cdccd4a1ad5ebbf6636613ca..c9965b8969072020746a84f2f5e02d3eaf1bedae 100644
+--- b/kernel/selinux/sepolicy.h
++++ a/kernel/selinux/sepolicy.h
+@@ -3,12 +3,40 @@
+ 
+ #include "ss/policydb.h"
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(KSU_COMPAT_HAS_SELINUX_POLICY_STRUCT)
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol);
+ 
+ void ksu_destroy_sepolicy(struct selinux_policy *orig);
+ #endif
+ 
++/*
++ * Deep copies a policydb through the policy file serialization format.
++ *
++ * The serialized policy is the only sane way to clone a policydb across
++ * kernel versions, but it means the caller has to make sure the source
++ * database cannot be swapped while we read it (legacy kernels use policy_rwlock,
++ * 5.10+ keeps immutable policy objects alive through RCU).
++ *
++ * new_db must be zeroed. On success it owns freshly allocated tables, on
++ * failure it is left untouched and the caller must not destroy it.
++ */
++int ksu_policydb_dup(struct policydb *old_db, struct policydb *new_db);
++void ksu_policydb_destroy(struct policydb *db);
++
++/*
++ * Lock safe split of ksu_policydb_dup:
++ *
++ * ksu_policydb_serialize() writes the policy into a preallocated buffer and
++ * never allocates, so it may be called under policy_rwlock.
++ * ksu_policydb_parse() allocates the tables and must be called unlocked.
++ * Both return 0 / a non negative length on success and a negative errno
++ * otherwise.
++ */
++size_t ksu_policydb_size_hint(const struct policydb *db);
++ssize_t ksu_policydb_serialize(struct policydb *db, void *buf, size_t buflen);
++int ksu_policydb_parse(struct policydb *db, void *buf, size_t len);
++
++
+ // Operation on types
+ bool ksu_type(struct policydb *db, const char *name, const char *attr);
+ bool ksu_attribute(struct policydb *db, const char *name);
+diff --git a/kernel/sulog/ring.h b/kernel/downstream/tiny_sulog.h
+similarity index 100%
+rename to kernel/downstream/tiny_sulog.h
+rename from kernel/sulog/ring.h
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 2deed37d11a2c17af6e14e2ec3f626d8ac400a1d..9276ff862b8f2e0e4293829dbeebbb0cea79c3b0 100644
+--- b/kernel/supercall/dispatch.c
++++ a/kernel/supercall/dispatch.c
+@@ -855,7 +855,7 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
+ 	{ .cmd = KSU_IOCTL_GET_INFO, .name = "GET_INFO", .handler = do_get_info, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_GET_INFO_LEGACY, .name = "GET_INFO_LEGACY", .handler = do_get_info_legacy, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_REPORT_EVENT, .name = "REPORT_EVENT", .handler = do_report_event, .perm_check = only_root },
++	{ .cmd = KSU_IOCTL_SET_SEPOLICY, .name = "SET_SEPOLICY", .handler = do_set_sepolicy, .perm_check = only_root },
+-	{ .cmd = KSU_IOCTL_SET_SEPOLICY, .name = "SET_SEPOLICY", .handler = do_set_sepolicy, .perm_check = require_load_policy_perm },
+ 	{ .cmd = KSU_IOCTL_CHECK_SAFEMODE, .name = "CHECK_SAFEMODE", .handler = do_check_safemode, .perm_check = always_allow },
+ 	{ .cmd = KSU_IOCTL_GET_ALLOW_LIST, .name = "GET_ALLOW_LIST", .handler = do_get_allow_list, .perm_check = manager_or_root },
+ 	{ .cmd = KSU_IOCTL_GET_DENY_LIST, .name = "GET_DENY_LIST", .handler = do_get_deny_list, .perm_check = manager_or_root },
+diff --git a/kernel/supercall/internal.h b/kernel/supercall/internal.h
+index 25449c3c255ed59c7608fecceadf54b2a2ead7a3..d5f2655b70d8a59a55a27d14ad9a3a6286e37788 100644
+--- b/kernel/supercall/internal.h
++++ a/kernel/supercall/internal.h
+@@ -3,7 +3,6 @@
+ 
+ bool only_manager(void);
+ bool only_root(void);
+-bool require_load_policy_perm(void);
+ bool manager_or_root(void);
+ bool always_allow(void);
+ bool allowed_for_su(void);
+diff --git a/kernel/supercall/perm.c b/kernel/supercall/perm.c
+index c10c67eb7e04b1cb8adabc9c15b88d4f9931de12..89b6748850729a768b1774b3ac5278f4b7e97e99 100644
+--- b/kernel/supercall/perm.c
++++ a/kernel/supercall/perm.c
+@@ -1,11 +1,3 @@
+-#include <linux/types.h>
+-
+-#include "supercall/internal.h"
+-#include "manager/manager_identity.h"
+-#include "policy/allowlist.h"
+-#include "util.h"
+-#include "objsec.h"
+-
+ bool only_manager(void)
+ {
+ 	return is_manager();
+@@ -16,40 +8,6 @@ bool only_root(void)
+ 	return current_uid().val == 0;
+ }
+ 
+-#if defined(KSU_COMPAT_HAS_SELINUX_STATE)
+-extern struct selinux_state selinux_state;
+-#endif
+-
+-/* Older objsec.h has no current_sid(); mirror selinux/selinux.c's fallback. */
+-static inline u32 ksu_current_sid(void)
+-{
+-#ifdef KSU_COMPAT_HAS_CURRENT_SID
+-	return current_sid();
+-#else
+-	const struct cred *cred = current_cred();
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
+-	const struct task_security_struct *tsec = selinux_cred(cred);
+-#else
+-	const struct cred_security_struct *tsec = selinux_cred(cred);
+-#endif
+-
+-	return tsec ? tsec->sid : 0;
+-#endif
+-}
+-
+-bool require_load_policy_perm(void)
+-{
+-	u32 sid = ksu_current_sid();
+-
+-	/* Unknown subject SID must not pass a security check. */
+-	if (!sid)
+-		return false;
+-
+-	return ksu_avc_has_perm_compat(sid, SECINITSID_SECURITY,
+-				       SECCLASS_SECURITY, SECURITY__LOAD_POLICY,
+-				       NULL) == 0;
+-}
+-
+ bool manager_or_root(void)
+ {
+ 	return current_uid().val == 0 || is_manager();
+diff --git a/kernel/supercall/toolkit.h b/kernel/downstream/toolkit.h
+similarity index 100%
+rename to kernel/downstream/toolkit.h
+rename from kernel/supercall/toolkit.h
+diff --git a/uapi b/uapi
+new file mode 120000
+index 0000000000000000000000000000000000000000..762625a64146c72bc00892507a1ebb58b8d06ee8
+--- /dev/null
++++ a/uapi
+@@ -0,0 +1 @@
++./kernel/include/uapi
+\ No newline at end of file
+diff --git a/uapi/app_profile.h b/kernel/include/uapi/app_profile.h
+similarity index 100%
+rename to kernel/include/uapi/app_profile.h
+rename from uapi/app_profile.h
+diff --git a/uapi/extension.h b/kernel/include/uapi/extension.h
+similarity index 100%
+rename to kernel/include/uapi/extension.h
+rename from uapi/extension.h
+diff --git a/uapi/feature.h b/kernel/include/uapi/feature.h
+similarity index 100%
+rename to kernel/include/uapi/feature.h
+rename from uapi/feature.h
+diff --git a/uapi/manager.h b/kernel/include/uapi/manager.h
+similarity index 100%
+rename to kernel/include/uapi/manager.h
+rename from uapi/manager.h
+diff --git a/uapi/selinux.h b/kernel/include/uapi/selinux.h
+similarity index 100%
+rename to kernel/include/uapi/selinux.h
+rename from uapi/selinux.h
+diff --git a/uapi/sulog.h b/kernel/include/uapi/sulog.h
+similarity index 100%
+rename to kernel/include/uapi/sulog.h
+rename from uapi/sulog.h
+diff --git a/uapi/supercall.h b/kernel/include/uapi/supercall.h
+similarity index 100%
+rename to kernel/include/uapi/supercall.h
+rename from uapi/supercall.h
