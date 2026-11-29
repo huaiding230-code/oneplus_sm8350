@@ -1,4 +1,4 @@
-name: SukiSU builtin-new Preflight (LineageOS 24.0)
+name: SukiSU 35106 Rollback Patch Preflight (LineageOS 24.0)
 
 on:
   workflow_dispatch:
@@ -6,9 +6,9 @@ on:
     branches:
       - lineage-24.0
     paths:
-      - 'lemonadep.kernel-new.patch'
-      - 'lemonadep.sukisu-new.patch'
-      - '.github/workflows/lemonadep.builtin.full.new.yml'
+      - 'lemonadep.kernel-rollback.patch'
+      - 'lemonadep.sukisu-rollback.patch'
+      - '.github/workflows/lemonadep.builtin.35106.rollback.yml'
       - '.github/workflows/preflight-builtin-new.yml'
 
 permissions:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: Apply kernel and SukiSU patches
+    name: Apply 35106 rollback patches
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -41,28 +41,29 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: Apply kernel patch
+      - name: Apply kernel rollback patch
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}/kernel_source"
-          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
+          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel-rollback.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
-          echo "KERNEL_PATCH_APPLY=PASS"
+          echo "KERNEL_ROLLBACK_PATCH=PASS"
 
-      - name: Apply SukiSU patch
+      - name: Apply SukiSU 35106 rollback patch
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-          SUKISU_COMMIT="a73ac1b49ba8cb8847342bac395a8bf786513d3a"
+          SUKISU_COMMIT="025fc9e5609add390d7490c24d8a2afafaceff8e"
 
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$SUKISU_COMMIT"
           git -C "$KSU" checkout --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "$SUKISU_COMMIT"
 
           cd "$KSU"
-          patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
-          echo "SUKISU_PATCH_APPLY=PASS"
+          echo "SUKISU_35106_ROLLBACK_PATCH=PASS"
           echo "PREFLIGHT=PASS"
