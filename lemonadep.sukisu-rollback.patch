@@ -45,7 +45,7 @@ diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
 index 067c271..245faa3 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -40,6 +40,166 @@ bool ksu_selinux_hide_enabled __read_mostly = true;
+@@ -40,6 +40,167 @@ bool ksu_selinux_hide_enabled __read_mostly = true;
  /* the page we serve to unprivileged readers of /sys/fs/selinux/status */
  struct page *ksu_fake_status_page __read_mostly = NULL;
  
