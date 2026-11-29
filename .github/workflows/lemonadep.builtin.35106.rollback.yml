@@ -53,7 +53,6 @@ jobs:
       - name: "5. Apply kernel patches"
         run: |
           cd kernel_source
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-rollback.patch"
       # 6. Fetch the pinned SukiSU source and apply its patch.
       #    The symlink and Kconfig entry register KernelSU with the kernel build.
@@ -67,13 +66,7 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
           echo "Pinned SukiSU baseline: 35106 (025fc9e5609add390d7490c24d8a2afafaceff8e)"
 
-          # Use the SukiSU integration patch from the successful 35106 build.
-          # The current sukisu-new patch targets the later 35115 source layout.
-          git -C "${GITHUB_WORKSPACE}" fetch --depth=1 origin 52752b1a6e578e998b4eafdfe1831aeb94ba4bb7
-          git -C "${GITHUB_WORKSPACE}" show 52752b1a6e578e998b4eafdfe1831aeb94ba4bb7:lemonadep.sukisu-new.patch > "$RUNNER_TEMP/lemonadep.sukisu-35106.patch"
-
           cd "$KSU"
-          patch -p1 --fuzz=0 < "$RUNNER_TEMP/lemonadep.sukisu-35106.patch"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
 
           # Verify the pinned SukiSU source still provides the Linux 5.4 fake_state
