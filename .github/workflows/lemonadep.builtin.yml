@@ -13,17 +13,20 @@ jobs:
       run:
         shell: bash
     steps:
+      # 1. 腾出编译空间
       - name: "1. Maximize Build Space"
         uses: easimon/maximize-build-space@master
         with:
           root-reserve-mb: 8192
           temp-reserve-mb: 2048
 
+      # 2. 签出补丁仓库
       - name: "2. Checkout Patch Repository"
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
+      # 3. 拉取内核源码
       - name: "3. Checkout Kernel Source"
         uses: actions/checkout@v5
         with:
@@ -32,17 +35,20 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
+      # 4. 配置 Clang 工具链
       - name: "4. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
           curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
+      # 5. 应用内核补丁
       - name: "5. Apply kernel patch"
         run: |
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel.patch"
 
+      # 6. 接入 SukiSU
       - name: "6. Integrate SukiSU 35106"
         run: |
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
@@ -55,6 +61,7 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
+      # 7. 配置并编译内核
       - name: "7. Configure and build kernel"
         run: |
           cd kernel_source
@@ -112,6 +119,7 @@ jobs:
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
+      # 8. 打包 AnyKernel3
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
@@ -121,6 +129,7 @@ jobs:
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P-Image.zip" * -x README.md '*placeholder'
 
+      # 9. 上传构建产物
       - name: "9. Upload Image-only Artifact"
         uses: actions/upload-artifact@v7
         with:

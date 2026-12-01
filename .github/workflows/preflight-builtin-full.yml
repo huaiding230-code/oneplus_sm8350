@@ -54,6 +54,7 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
+      # 4. 配置 Clang 工具链
       - name: "4. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
