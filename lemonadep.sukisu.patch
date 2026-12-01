@@ -261,7 +261,7 @@ index 69bb7ad..78c5cd2 100644
  #ifdef CONFIG_KSU_SUSFS
  void ksu_susfs_selinux_hide_init(void);
  #endif
-@@ -332,66 +340,69 @@
+@@ -332,64 +340,67 @@
  }
  
  /*
@@ -758,7 +758,7 @@ diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index e625226..649a5b6 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
-@@ -530,6 +530,12 @@ static int ksu_policy_publish(struct policydb *db, size_t base_len,
+@@ -530,8 +530,14 @@ static int ksu_policy_publish(struct policydb *db, size_t base_len,
  	size_t len = 0;
  	int ret;
  
