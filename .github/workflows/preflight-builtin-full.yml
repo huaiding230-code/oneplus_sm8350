@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-35106-patch-preflight-${{ github.ref }}
+  group: builtin-35106-patch-preflight-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -40,34 +40,32 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 3. 检查内核补丁上下文
+      # 3. 检查内核补丁
       - name: "3. Preflight - Check kernel patch"
         run: |
           set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.patch"
           cd "$GITHUB_WORKSPACE/kernel_source"
-          test -s "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          test -s "$PATCH"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           echo "KERNEL_PATCH=PASS"
 
-      # 4. 检查 SukiSU 35106 补丁上下文
+      # 4. 拉取固定 SukiSU 35106 并检查补丁
       - name: "4. Preflight - Check SukiSU patch"
         run: |
           set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
-          for file in kernel/feature/selinux_hide.c kernel/feature/selinux_hide.h kernel/selinux/rules.c; do
-            echo "===== BASE FILE: $file ====="
-            git -C "$KSU" show "HEAD:$file" | nl -ba | sed -n '1,900p'
-          done
-          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
+          test -s "$PATCH"
           cd "$KSU"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           echo "SUKISU_35106_PATCH=PASS"
 
       # 5. 汇总
       - name: "5. Preflight Result"
         run: |
-          echo "Both patches apply cleanly to the pinned source trees."
+          echo "Both patches apply cleanly to their pinned source trees."
