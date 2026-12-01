@@ -960,3 +960,23 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
 +	pr_info_once("ksu fd installed: %d for pid %d\n", fd, current->pid);
  	return fd;
  }
+
+@@ -179,9 +179,16 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+ 	void __user *arg4 = (void __user *)*arg;
+ 
+ 	if (magic2 == KSU_INSTALL_MAGIC2) {
+-		int fd = ksu_install_fd();
++		int fd;
++		/* ksud starts as root; later requests must come from a manager UID. */
++		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
++			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\\n",
++					    current_uid().val);
++			return -EPERM;
++		}
++		fd = ksu_install_fd();
+ 
+-		pr_info("[%d] install ksu fd: %d\\n", current->pid, fd);
++		pr_info_once("[%d] install ksu fd: %d\\n", current->pid, fd);
+ 		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
+ 			pr_err("install ksu fd reply err\\n");
+ 			ksu_close_fd(fd);
