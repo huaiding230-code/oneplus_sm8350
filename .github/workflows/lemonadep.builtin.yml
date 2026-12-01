@@ -253,10 +253,10 @@ jobs:
           zip -r9 "$ZIP" * -x README.md '*placeholder'
           unzip -tqq "$ZIP"
 
-      # 9. Upload Image-only artifact      # 9. Upload no-vendor Image artifact
+      # 9. Upload no-vendor Image artifact
       - name: "9. Upload Image-only Artifact"
         uses: actions/upload-artifact@v7
         with:
           name: SukiSU-35106-SUSFS-Image-only-No-Vendor
-          path: SukiSU-SUSFS-Kernel-OP9P.zip
+          path: SukiSU-SUSFS-Kernel-OP9P-Image.zip
           archive: false
