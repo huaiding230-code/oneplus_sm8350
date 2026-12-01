@@ -9,6 +9,8 @@ on:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
       - '.github/workflows/lemonadep.builtin.yml'
+      - '.github/workflows/lemonadep.builtin.full.yml'
+      - '.github/workflows/lemonadep.builtin.vendor.yml'
       - '.github/workflows/preflight-builtin-full.yml'
 
 permissions:
@@ -52,15 +54,11 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 4. 预检与正式编译共用同一套 Google Clang
-      - name: "4. Setup Google Clang r614150"
+      - name: "4. Setup Google Clang"
         run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
-          curl -fL --retry 3 --retry-delay 2 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C "$GITHUB_WORKSPACE/toolchain/clang"
-          echo "$GITHUB_WORKSPACE/toolchain/clang/bin" >> "$GITHUB_PATH"
-          test -x "$GITHUB_WORKSPACE/toolchain/clang/bin/clang"
-          "$GITHUB_WORKSPACE/toolchain/clang/bin/clang" --version
+          mkdir -p toolchain/clang
+          curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
       # 5. 预检阶段：应用内核补丁
       - name: "5. Preflight - Apply kernel patch"

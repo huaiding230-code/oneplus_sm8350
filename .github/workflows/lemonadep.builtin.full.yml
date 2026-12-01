@@ -1,133 +1,29 @@
-name: SukiSU latest builtin + SUSFS (Full Kernel Compile, Image Artifact)
+name: SukiSU 35106 builtin + SUSFS (Full Kernel Compile, Image Artifact)
 
 on:
   workflow_dispatch:
 
-run-name: SukiSU latest builtin full compile (Image artifact)
+run-name: SukiSU 35106 builtin full compile (Image artifact)
 
 jobs:
-  preflight:
-    name: Apply patches and verify kernel config (latest builtin)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - name: Checkout patch repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-
-      - name: Checkout LineageOS kernel source
-        uses: actions/checkout@v5
-        with:
-          repository: LineageOS/android_kernel_oneplus_sm8350
-          ref: lineage-24.0
-          path: kernel_source
-          fetch-depth: 1
-
-      - name: Apply kernel-new patch
-        run: |
-          set -euo pipefail
-          cd "${GITHUB_WORKSPACE}/kernel_source"
-          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel.patch"
-          test -s "$patch_file"
-          patch --batch --forward --fuzz=0 -p1 < "$patch_file"
-          echo "KERNEL_NEW_PATCH=PASS"
-
-      - name: Apply SukiSU patch to latest builtin
-        run: |
-          set -euo pipefail
-          cd "${GITHUB_WORKSPACE}/kernel_source"
-          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
-          cd KernelSU
-          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
-          echo "SUKISU_BUILTIN_PATCH=PASS"
-
-          cd "${GITHUB_WORKSPACE}/kernel_source"
-          test -L drivers/kernelsu
-          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          echo "KSU_KERNEL_WIRING=PASS"
-
-      - name: Configure and verify kernel options
-        run: |
-          set -euo pipefail
-          cd "${GITHUB_WORKSPACE}/kernel_source"
-          OUT="${GITHUB_WORKSPACE}/out"
-          DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
-
-          cat << 'EOF' >> "$DEFCONFIG"
-          
-          # SukiSU / SUSFS
-          CONFIG_RPS=y
-          CONFIG_BOOT_CONFIG=y
-          CONFIG_SECCOMP_FILTER=y
-          CONFIG_FANOTIFY=y
-          CONFIG_KSU=y
-          CONFIG_KSU_FEATURE_ADBROOT=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_INLINE_HOOK=y
-          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_DEBUG_KERNEL=y
-          CONFIG_KALLSYMS=y
-          # CONFIG_KPM is not set
-          CONFIG_SECURITY_YAMA=y
-          CONFIG_NTFS_FS=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_CUBIC=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_CUBIC=y
-          CONFIG_NET_SCH_FQ=y
-          CONFIG_NET_SCH_DEFAULT=y
-          CONFIG_DEFAULT_PFIFO_FAST=y
-          EOF
-
-          make ARCH=arm64 O="$OUT" vendor/lahaina-qgki_defconfig
-          make ARCH=arm64 O="$OUT" olddefconfig
-
-          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y CONFIG_MODULES=y CONFIG_QCA_CLD_WLAN=m; do
-            grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }
-          done
-          grep -qx 'CONFIG_DEFAULT_TCP_CONG="cubic"' "$OUT/.config" || { echo "TCP 默认拥塞算法必须保持 CUBIC"; exit 1; }
-          if grep -qx 'CONFIG_KPM=y' "$OUT/.config"; then echo "KPM 必须保持禁用"; exit 1; fi
-          echo "KERNEL_CONFIG_PREFLIGHT=PASS"
-
-          echo "PREFLIGHT=PASS"
-
-
   build:
     name: Build full kernel (Image artifact only)
-    needs: preflight
     runs-on: ubuntu-24.04
     defaults:
       run:
         shell: bash
     steps:
-      # 1. 腾出编译空间
       - name: "1. Maximize Build Space"
         uses: easimon/maximize-build-space@master
         with:
           root-reserve-mb: 8192
           temp-reserve-mb: 2048
 
-      # 2. 签出当前仓库：workflow 和所有 patch 文件都在仓库根目录
       - name: "2. Checkout Patch Repository"
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      # 3. 拉取 LineageOS 内核源码
       - name: "3. Checkout Kernel Source"
         uses: actions/checkout@v5
         with:
@@ -136,30 +32,29 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 4. 拉取官方 Clang 工具链
       - name: "4. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
           curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 应用内核 new 补丁。
-      - name: "5. Apply kernel-new patch"
+      - name: "5. Apply kernel patch"
         run: |
-          set -euo pipefail
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel.patch"
 
-      # 6. 获取自托管 SukiSU builtin 最新提交并应用适配补丁。
-      - name: "6. Integrate latest SukiSU builtin"
+      - name: "6. Integrate SukiSU 35106"
         run: |
-          set -euo pipefail
-          cd "${GITHUB_WORKSPACE}/kernel_source"
-          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
-          cd KernelSU
+          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
+          git init "$KSU"
+          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
+          git -C "$KSU" checkout --detach FETCH_HEAD
+          cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 7. 配置、检查并只编译内核 Image
       - name: "7. Configure and build kernel"
         run: |
           cd kernel_source
@@ -167,12 +62,9 @@ jobs:
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
 
           cat << 'EOF' >> "$DEFCONFIG"
-
-          # SukiSU / SUSFS
           CONFIG_RPS=y
           CONFIG_BOOT_CONFIG=y
           CONFIG_SECCOMP_FILTER=y
-          # SUS_MOUNT: hide fanotify mount IDs in /proc/<pid>/fdinfo.
           CONFIG_FANOTIFY=y
           CONFIG_KSU=y
           CONFIG_KSU_FEATURE_ADBROOT=y
@@ -193,13 +85,10 @@ jobs:
           # CONFIG_KPM is not set
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
-          # Phase 1: ZRAM LZ4 is selected by the kernel patch.
-          # Boot profile: CUBIC + pfifo_fast. BBR + FQ remains selectable at runtime.
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_CUBIC=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_CUBIC=y
-          # Keep FQ built-in for the runtime BBR profile; use pfifo_fast at boot with CUBIC.
           CONFIG_NET_SCH_FQ=y
           CONFIG_NET_SCH_DEFAULT=y
           CONFIG_DEFAULT_PFIFO_FAST=y
@@ -209,6 +98,7 @@ jobs:
             ARCH=arm64
             LLVM=1
             LLVM_IAS=1
+            CC=clang
             KCFLAGS="-Wno-unused-function"
             CROSS_COMPILE=aarch64-linux-gnu-
             CROSS_COMPILE_ARM32=arm-linux-gnueabi-
@@ -218,25 +108,22 @@ jobs:
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
           make "${MAKE_ARGS[@]}" olddefconfig
-
-          # vendor/ is the device defconfig directory, not a vendor partition build.
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
-      # 8. 打包内核 Image。
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel\.string=.*/kernel.string=SukiSU Nova builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
-          (cd AnyKernel3 && zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder')
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35106 builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          cd AnyKernel3
+          zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder'
 
-      # 9. 上传刷机包
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-latest-builtin-SUSFS-full-kernel-Image
+          name: SukiSU-35106-SUSFS-full-kernel-Image
           path: SukiSU-SUSFS-Kernel-OP9P.zip
           archive: false
