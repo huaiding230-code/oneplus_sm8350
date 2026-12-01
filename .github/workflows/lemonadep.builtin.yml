@@ -114,9 +114,7 @@ jobs:
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
           make "${MAKE_ARGS[@]}" olddefconfig
-          make "${MAKE_ARGS[@]}" -j1 prepare
-          make "${MAKE_ARGS[@]}" -j1 scripts
-          make "${MAKE_ARGS[@]}" -j"$(nproc)"
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" Image
 
       # 8. 打包 AnyKernel3
       - name: "8. Pack AnyKernel3 ZIP"
