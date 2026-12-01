@@ -447,6 +447,15 @@ index 0a58cf2..dd74486 100644
  #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
  	if (!ksu_is_allow_uid_for_current(current_uid().val))
  		return false;
+@@ -602,7 +656,7 @@ static noinline int ksyscall_execve_ksud(const char *fn_name, void ***u_argv, vo
+ 	if (likely(!is_compat_task())) 
+ 		goto ksyscall_exec;
+ 
+-	pr_info("su_compat: %s su->ksud! [compat]\n", fn_name);
++	pr_info_once("su_compat: %s su->ksud! [compat]\n", fn_name);
+ 
+ 	// now extend the pointers
+ 	uintptr_t *m_argv = (uintptr_t *)(mmap_page + 1024);
 @@ -644,7 +698,7 @@ ksyscall_exec:;
  	}
  
