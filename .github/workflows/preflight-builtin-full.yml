@@ -55,15 +55,8 @@ jobs:
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}/kernel_source"
           curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
-
-          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-          SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
-          echo "SukiSU Nova builtin HEAD: ${SUKISU_COMMIT}"
-
-          cd "$KSU"
-          patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
-          test -s "$patch_file"
-          patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+          cd KernelSU
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           echo "SUKISU_BUILTIN_PATCH=PASS"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
