@@ -1,4 +1,4 @@
-name: SukiSU 35106 builtin + SUSFS (MAIN)
+name: SukiSU builtin + SUSFS
 
 on:
   workflow_dispatch:
@@ -54,7 +54,6 @@ jobs:
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
-          git -C "$KSU" checkout --detach FETCH_HEAD
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
