@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-35106-patch-preflight-\${{ github.ref }}
+  group: builtin-35106-patch-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
