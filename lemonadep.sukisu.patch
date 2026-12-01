@@ -886,7 +886,7 @@ index 4c44cc8..a2e18d3 100644
  
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad209484085a 100644
-@@ -243,5 +243,11 @@ static int ksu_replace_policy_legacy(ksu_policydb_mutator mutate, void *arg)
+@@ -243,6 +243,12 @@ static int ksu_replace_policy_legacy(ksu_policydb_mutator mutate, void *arg)
  	if (!READ_ONCE(live->len))
  		return -EAGAIN;
  
@@ -898,6 +898,7 @@ index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad20
 +
  	next = kzalloc(sizeof(*next), GFP_KERNEL);
  	old = kmalloc(sizeof(*old), GFP_KERNEL);
+ 	if (!next || !old) {
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index 6acac71..815eb68 100644
 --- a/kernel/selinux/selinux.c
