@@ -8,6 +8,7 @@ on:
     paths:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
+      - '.github/workflows/preflight-builtin-full.yml'
 
 permissions:
   contents: read
