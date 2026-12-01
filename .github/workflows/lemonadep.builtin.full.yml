@@ -1,4 +1,4 @@
-name: SukiSU Nova builtin-new + SUSFS (Image Only)
+name: SukiSU Nova builtin + SUSFS (Image Only)
 
 on:
   workflow_dispatch:
@@ -47,15 +47,15 @@ jobs:
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
       # 6. 获取自托管 SukiSU builtin-new 最新提交并应用适配补丁。
-      - name: "6. Integrate latest SukiSU builtin-new"
+      - name: "6. Integrate latest SukiSU builtin"
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}/kernel_source"
-          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin-new
+          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
 
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
-          echo "SukiSU Nova builtin-new HEAD: ${SUKISU_COMMIT}"
+          echo "SukiSU Nova builtin HEAD: ${SUKISU_COMMIT}"
 
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
@@ -128,13 +128,13 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel\.string=.*/kernel.string=SukiSU Nova builtin-new + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel\.string=.*/kernel.string=SukiSU Nova builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           (cd AnyKernel3 && zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder')
 
       # 9. 上传刷机包
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-Nova-SUSFS-builtin-new-Image-Only
+          name: SukiSU-Nova-SUSFS-builtin-Image-Only
           path: SukiSU-SUSFS-Kernel-OP9P.zip
           archive: false
