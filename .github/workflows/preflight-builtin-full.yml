@@ -1,0 +1,76 @@
+name: SukiSU latest builtin-new + SUSFS Patch Preflight (LineageOS 24.0)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel-new.patch'
+      - 'lemonadep.sukisu-new.patch'
+      - '.github/workflows/lemonadep.builtin.full.yml'
+      - '.github/workflows/preflight-builtin-full.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builtin-new-full-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Apply kernel-new and latest SukiSU patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout patch repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Checkout LineageOS kernel source
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Apply kernel-new patch
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
+          test -s "$patch_file"
+          patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+          echo "KERNEL_NEW_PATCH=PASS"
+
+      - name: Apply SukiSU patch to latest builtin-new
+        run: |
+          set -euo pipefail
+          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
+
+          git init "$KSU"
+          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git refs/heads/builtin-new
+          git -C "$KSU" checkout --detach FETCH_HEAD
+          SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
+          echo "SukiSU Nova builtin-new HEAD: ${SUKISU_COMMIT}"
+
+          cd "$KSU"
+          patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          test -s "$patch_file"
+          patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+          echo "SUKISU_NEW_PATCH=PASS"
+
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          test -L drivers/kernelsu
+          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          echo "KSU_KERNEL_WIRING=PASS"
+          echo "PREFLIGHT=PASS"
