@@ -109,8 +109,8 @@ index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21
 -
 -	return false;
 +		if (cur_src_len == src_len && cur_tgt_len == tgt_len)
-+			hit |= ksu_sepol_hide_equal(cur_src, src, src_len) &
-+				ksu_sepol_hide_equal(cur_tgt, tgt, tgt_len);
++			hit |= (int)ksu_sepol_hide_equal(cur_src, src, src_len) &
++				(int)ksu_sepol_hide_equal(cur_tgt, tgt, tgt_len);
 +	}
 +
 +	return hit;
