@@ -53,11 +53,10 @@ jobs:
       - name: Apply SukiSU patch to latest builtin-new
         run: |
           set -euo pipefail
-          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin-new
 
-          git init "$KSU"
-          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git refs/heads/builtin-new
-          git -C "$KSU" checkout --detach FETCH_HEAD
+          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
           echo "SukiSU Nova builtin-new HEAD: ${SUKISU_COMMIT}"
 
@@ -68,8 +67,8 @@ jobs:
           echo "SUKISU_NEW_PATCH=PASS"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
-          ln -s ../KernelSU/kernel drivers/kernelsu
-          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          test -L drivers/kernelsu
+          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           test -L drivers/kernelsu
           grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "KSU_KERNEL_WIRING=PASS"
