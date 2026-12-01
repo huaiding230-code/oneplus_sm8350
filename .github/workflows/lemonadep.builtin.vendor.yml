@@ -428,5 +428,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: SukiSU-35106-SUSFS-vendor_dlkm-vendor_boot
-          path: SukiSU-SUSFS-Kernel-OP9P.zip
+          path: SukiSU-SUSFS-Kernel-OP9P-vendor.zip
           archive: false
