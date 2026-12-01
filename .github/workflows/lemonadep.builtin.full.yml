@@ -39,20 +39,22 @@ jobs:
           curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 接入内核 new 补丁与最新 SukiSU builtin-new。
-      - name: "5. Integrate kernel and SukiSU"
+      # 5. 应用内核 new 补丁。
+      - name: "5. Apply kernel-new patch"
         run: |
           set -euo pipefail
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
+      # 6. 获取自托管 SukiSU builtin-new 最新提交并应用适配补丁。
+      - name: "6. Integrate latest SukiSU builtin-new"
+        run: |
+          set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git refs/heads/builtin-new
           git -C "$KSU" checkout --detach FETCH_HEAD
-
-          SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
-          echo "SukiSU Nova builtin-new HEAD: ${SUKISU_COMMIT}"
+          echo "SukiSU Nova builtin-new HEAD: $(git -C "$KSU" rev-parse HEAD)"
 
           cd "$KSU"
           git apply --check --whitespace=nowarn "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
@@ -62,8 +64,8 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 6. 配置、检查并只编译内核 Image
-      - name: "6. Configure and build kernel"
+      # 7. 配置、检查并只编译内核 Image
+      - name: "7. Configure and build kernel"
         run: |
           cd kernel_source
           OUT="${GITHUB_WORKSPACE}/out"
@@ -127,23 +129,17 @@ jobs:
 
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image
 
-      # 7. AnyKernel3：只打包内核 Image，更新 boot。
-      - name: "7. Pack AnyKernel3 ZIP"
+      # 8. 打包内核 Image。
+      - name: "8. Pack AnyKernel3 ZIP"
         run: |
-          set -euo pipefail
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
           sed -i 's/^kernel\.string=.*/kernel.string=SukiSU Nova builtin-new + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          (cd AnyKernel3 && zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder')
 
-          # AK3 文件必须以 ZIP 根目录为起点；这里 cd 只用于保持正确的刷机包目录结构。
-          cd AnyKernel3
-          ZIP="$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip"
-          zip -r9 "$ZIP" * -x README.md '*placeholder'
-          unzip -tqq "$ZIP"
-
-      # 8. 上传刷机包
-      - name: "8. Upload Kernel Artifact"
+      # 9. 上传刷机包
+      - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
           name: SukiSU-Nova-SUSFS-builtin-new-Image-Only
