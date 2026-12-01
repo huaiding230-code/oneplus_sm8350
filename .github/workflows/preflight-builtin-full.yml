@@ -6,8 +6,8 @@ on:
     branches:
       - lineage-24.0
     paths:
-      - 'lemonadep.kernel-rollback.patch'
-      - 'lemonadep.sukisu-rollback.patch'
+      - 'lemonadep.kernel.patch'
+      - 'lemonadep.sukisu.patch'
       - '.github/workflows/lemonadep.builtin.full.yml'
       - '.github/workflows/preflight-builtin-full.yml'
 
@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}/kernel_source"
-          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel-rollback.patch"
+          patch_file="${GITHUB_WORKSPACE}/lemonadep.kernel.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
           echo "KERNEL_NEW_PATCH=PASS"
@@ -56,7 +56,7 @@ jobs:
           cd "${GITHUB_WORKSPACE}/kernel_source"
           curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
           cd KernelSU
-          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
           echo "SUKISU_BUILTIN_PATCH=PASS"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
