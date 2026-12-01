@@ -1,47 +1,39 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: SukiSU Patch Maintainer
-Date: Wed, 14 Oct 2026 23:23:00 +0800
-Subject: [PATCH] kernel: integrate SUSFS for Linux 5.4
-
-Patch-Prepared: 2026-10-14
-Subject: [PATCH] kernel: integrate SUSFS and SukiSU hooks for Linux 5.4
-
-功能说明：
-- 集成 SUSFS 到 Linux 5.4 内核，包括 SUS_PATH、SUS_MOUNT 等路径与挂载隐藏相关适配。
-- 接入 SukiSU/KernelSU 所需的内核 Hook，涉及文件路径、进程信息、目录遍历、stat/statfs、umount 等内核路径。
-- 集成 cmdline、bootconfig 等信息处理相关改动，以及 SUSFS 所需的内核头文件、配置和编译接线。
-- 添加 SELinux/SELinuxFS 隐藏功能所需的内核侧适配接口，配合 lemonadep.sukisu.patch 使用。
-
-说明：
-本补丁负责内核侧集成，不包含全部 SukiSU 功能实现。
-应在匹配的 Linux 5.4 内核源码上应用。
-
----
-# ============================================================================
-# 文件说明：SUSFS + KernelSU/SukiSU 内核侧集成补丁（kernel.patch）
-# 目标平台：OnePlus 9 / SM8350；LineageOS 23.2；Linux 5.4；SukiSU builtin
+# Synced SUSFS upstream gki-android12-5.10 commit 6dff25f2b2508f91df309e537771d612dccd201a (2026-11-14); Linux 5.4 port uses the upstream UID/allowlist bitmap directly, without a legacy TIF fallback.
+# OnePlus 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4
+# COMPLETE KERNEL INTEGRATION + REVIEWED WAKEUP FIX PATCH v9
+# This file REPLACES the previous separate kernel integration patch and
+# review-fix patches. Apply this file ONCE to a clean lineage-24.0 kernel tree.
+# Do NOT apply lemonadep-lineage24-android17-kernel-final.patch or any
+# lineage24-android17-kernel-review-fixes*.patch / major-fixes-v1.patch on top.
 #
-# 更新日期：2026-10-15
-# 更新基线：2026-10-14 的精简版 kernel.patch（原有补丁内容完整保留）
-# 上游来源：本次用户提供的 susfs-50-only.patch，以及配套差异说明“粘贴的文本 (1)(2).txt”。
-# 上游对应文件：kernel_patches/50_add_susfs_in_gki-android12-5.10.patch（SUSFS Linux 5.10 补丁）。
-# 
-# 本次更新内容：只选择性移植 SELinux setprocattr/current 的隐藏策略预校验，
-# 在 security/selinux/hooks.c 的 selinux_setprocattr() 中，当普通应用 UID >= 10000
-# 且 ksu_selinux_hide_running 为 true 时，先以 fake_state 调用
-# security_context_to_sid() 验证写入的上下文；验证失败即返回错误，避免应用使用
-# 仅存在于被修改后的真实 SELinux policy、却不存在于隐藏策略快照中的上下文。
+# Includes the original SukiSU builtin-new + SUSFS kernel integration and the
+# currently confirmed kernel-side repairs: Bootconfig/initrd bounds and
+# serialization; FSNotify fdinfo callback ABI; SUSFS mount reference/error
+# handling and readdir filtering; SUS_MAP pagemap/map_files/remote-memory
+# filtering; Open Redirect declarations, generation checks, VFS readlink/open
+# path wiring and SRCU rule lifetime; SELinux 5.4 fake-policy SID-table/map
+# lifetime across policy reload; proc bootconfig NULL-safe serialization.
+# Additional non-SUSFS driver changes:
+# preserve the existing QRTR, modem, and Sensor wake policies.
+# GLINK refinement: RX_DONE/RX_DONE_W_REUSE and PMIC_LOGS_ADSP_APPS data frames do not independently wake the AP.
 #
-# 未移植内容及原因：没有整段同步上游 fs/exec.c 与 security/selinux/selinuxfs.c 的
-# Linux 5.10 专用改动，因为本补丁目标是 Linux 5.4，相关静态键、状态锁/状态页字段、
-# sucompat 回调接口与当前 builtin 适配不完全一致。其余原 kernel.patch 改动均保留。
-# sukisu.patch 与 uapi5.patch 不属于本文件的更新范围，本次未修改。
-#
-# 验证边界：本文件已做补丁格式/统计解析检查；未在完整 SM8350 源码树中执行
-# git apply --check，也未进行 ARM64 内核编译。最终以目标仓库零 fuzz 试应用和编译结果为准。
-# 后续更新提示：下一次更新请核对 SUSFS 上游该 5.10 patch 的版本/提交或文件差异，
-# 再以本文件为当前基线重新审查每个 hunk，勿把面向 Linux 5.10 的改动直接整包移植到 5.4。
-# ============================================================================
+# Validation: generated as a single net diff from the supplied unpatched
+# kernel source subset to the tree after applying the original integration
+# and current repair set. Full-tree apply/build/device tests remain unavailable
+# because drivers/ source was not uploaded; its original Makefile hunk is kept
+# verbatim from the base integration patch.
+
+# SUSFS 5.4 review fixes merged 2026-11-21: lookup_open fake-qstr retry, UID-aware dcache/readdir, no per-getdents /data lookup, and O_TMPFILE/O_PATH redirect handling.
+
+# OPEN_REDIRECT Linux 5.4 path_openat-equivalent: redirect resolved path in do_last before vfs_open; remove do_sys_open preflight and global enabled latch; recompute live UID scheme mask.
+
+# Open Redirect rule-table parity: remove non-upstream absolute-path restriction and inode-generation extensions; retain bounded NUL validation and Linux 5.4 readlink byte-count semantics.
+
+# Open Redirect 5.4 alignment: drop non-upstream absolute/generation extensions; keep bounded string checks and 5.4 readlink byte-count contract.
+
+# Open Redirect parity cleanup: upstream inode-marker-first fast gate and duplicate/reverse-entry replacement; remove custom UID-scheme mask/conflict policy; retain Linux 5.4 filename and readlink API semantics.
+
+# Linux 5.4 atomic_open adapter: UID scheme mask is used only to bypass early atomic_open before inode resolution; do_last and special paths remain marker-first with upstream per-rule UID checks.
 
 diff --git a/drivers/Makefile b/drivers/Makefile
 index aaef17c..daaf7f1 100644
@@ -53,52 +45,57 @@ index aaef17c..daaf7f1 100644
  obj-$(CONFIG_COUNTER)		+= counter/
 +
 +obj-$(CONFIG_KSU) += kernelsu/
-diff --git a/drivers/input/input.c b/drivers/input/input.c
-index 45fdb9b..f7bc40a 100644
---- a/drivers/input/input.c
-+++ b/drivers/input/input.c
-@@ -21,6 +21,9 @@
- #include <linux/seq_file.h>
- #include <linux/poll.h>
- #include <linux/device.h>
-+#ifdef CONFIG_KSU_SUSFS
-+#include <linux/jump_label.h>
-+#endif
- #include <linux/mutex.h>
- #include <linux/rcupdate.h>
- #include "input-compat.h"
-@@ -375,11 +378,28 @@ static int input_get_disposition(struct input_dev *dev,
- 	return disposition;
+
+diff --git a/block/ioprio.c b/block/ioprio.c
+index d70980d85c551cc72a01a78f1c60547dd6266280..41183828f9976612275112b6a174de0a3fd5e7a1 100644
+--- a/block/ioprio.c
++++ b/block/ioprio.c
+@@ -91,6 +91,10 @@ int ioprio_check_cap(int ioprio)
+ 	return 0;
  }
  
-+#ifdef CONFIG_KSU_SUSFS
-+extern struct static_key_true ksu_is_input_hook_enabled;
-+#elif defined(CONFIG_KSU)
-+extern bool ksu_input_hook;
-+#endif
-+#if defined(CONFIG_KSU_SUSFS) || defined(CONFIG_KSU)
-+extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++extern bool susfs_is_priority_uid_filtered(uid_t uid);
 +#endif
 +
- static void input_handle_event(struct input_dev *dev,
- 			       unsigned int type, unsigned int code, int value)
+ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
  {
- 	int disposition = input_get_disposition(dev, type, code, &value);
- 
-+#ifdef CONFIG_KSU_SUSFS
-+	if (static_branch_unlikely(&ksu_is_input_hook_enabled))
-+		ksu_handle_input_handle_event(&type, &code, &value);
-+#elif defined(CONFIG_KSU)
-+	if (unlikely(ksu_input_hook))
-+		ksu_handle_input_handle_event(&type, &code, &value);
+ 	struct task_struct *p, *g;
+@@ -132,7 +136,15 @@ SYSCALL_DEFINE3(ioprio_set, int, which, int, who, int, ioprio)
+ 			if (!who)
+ 				user = current_user();
+ 			else
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			{
++				if (current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++					break;
++				user = find_user(uid);
++			}
++#else
+ 				user = find_user(uid);
 +#endif
-+
- 	if (disposition != INPUT_IGNORE_EVENT && type != EV_SYN)
- 		add_input_randomness(type, code, value);
  
+ 			if (!user)
+ 				break;
+@@ -225,7 +237,15 @@ SYSCALL_DEFINE2(ioprio_get, int, which, int, who)
+ 			if (!who)
+ 				user = current_user();
+ 			else
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			{
++				if (current_uid().val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++					break;
++				user = find_user(uid);
++			}
++#else
+ 				user = find_user(uid);
++#endif
+ 
+ 			if (!user)
+ 				break;
 
 diff --git a/fs/Makefile b/fs/Makefile
-index 1c949ac..b3282ad 100644
+index 1c949ac25dbb6c92b271bbb5b3b683f9a73b8f58..b3282ad992823f9ee0fd30e43042a5b40b8c6c77 100644
 --- a/fs/Makefile
 +++ b/fs/Makefile
 @@ -17,6 +17,8 @@ obj-y :=	open.o read_write.o file_table.o super.o \
@@ -110,59 +107,118 @@ index 1c949ac..b3282ad 100644
  ifeq ($(CONFIG_BLOCK),y)
  obj-y +=	buffer.o block_dev.o direct-io.o mpage.o
  else
+
+diff --git a/fs/dcache.c b/fs/dcache.c
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -32,6 +32,10 @@
+ #include <linux/bit_spinlock.h>
+ #include <linux/rculist_bl.h>
+ #include <linux/list_lru.h>
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++#include <linux/susfs_def.h>
++extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
++#endif
+ #include "internal.h"
+ #include "mount.h"
+ 
+@@ -2298,6 +2302,10 @@
+ 			if (dentry_cmp(dentry, str, hashlen_len(hashlen)) != 0)
+ 				continue;
+ 		}
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++		if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode))
++			continue;
++#endif
+ 		*seqp = seq;
+ 		return dentry;
+ 	}
+@@ -2379,6 +2387,10 @@
+ 
+ 		if (dentry->d_name.hash != hash)
+ 			continue;
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++		if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode))
++			continue;
++#endif
+ 
+ 		spin_lock(&dentry->d_lock);
+ 		if (dentry->d_parent != parent)
+
 diff --git a/fs/exec.c b/fs/exec.c
-index 910b407..d77e381 100644
+index 910b407d267ec799dcfc3e0f2688657a03e123bc..463376611f06073c7a658f0eacf75c57e57ac831 100644
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -73,6 +73,10 @@
+@@ -72,8 +72,13 @@
+ #include "internal.h"
  
  #include <trace/events/sched.h>
  
-+#ifdef CONFIG_KSU
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
 +extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
++extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
 +#endif
 +
  int suid_dumpable = 0;
  
  static LIST_HEAD(formats);
-@@ -1909,6 +1913,10 @@ static int do_execveat_common(int fd, struct filename *filename,
+ static DEFINE_RWLOCK(binfmt_lock);
+@@ -1912,7 +1917,20 @@
  			      struct user_arg_ptr envp,
  			      int flags)
  {
-+#ifdef CONFIG_KSU
+-	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
++	int retval;
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++	int ksu_sucompat_ret = -EINVAL;
++
 +	if (!IS_ERR_OR_NULL(filename))
-+		ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++		ksu_sucompat_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 +#endif
- 	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
++	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++	if (ksu_sucompat_ret == 0)
++		(void)ksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,
++						       &flags, &retval);
++#endif
++	return retval;
  }
  
+ int do_execve_file(struct file *file, void *__argv, void *__envp)
+
 diff --git a/fs/namei.c b/fs/namei.c
-index 60b0dc4..538a625 100644
 --- a/fs/namei.c
 +++ b/fs/namei.c
-@@ -39,6 +39,9 @@
+@@ -38,15 +38,27 @@
+ #include <linux/hash.h>
  #include <linux/bitops.h>
  #include <linux/init_task.h>
  #include <linux/uaccess.h>
-+#if defined(CONFIG_KSU_SUSFS_SUS_PATH) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)
++#ifdef CONFIG_KSU_SUSFS
 +#include <linux/susfs_def.h>
-+#endif
++#endif // #ifdef CONFIG_KSU_SUSFS
  
  #include "internal.h"
  #include "mount.h"
-@@ -46,6 +49,11 @@
+ 
  #define CREATE_TRACE_POINTS
  #include <trace/events/namei.h>
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+extern bool susfs_is_inode_sus_path(struct inode *inode);
++extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
 +extern const struct qstr susfs_fake_qstr_name;
++#endif
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++extern struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode);
++extern bool susfs_open_redirect_should_bypass_atomic_open(void);
 +#endif
 +
  /* [Feb-1997 T. Schoebel-Theuer]
   * Fundamental changes in the pathname lookup mechanisms (namei)
   * were necessary because of omirr.  The reason is that omirr needs
-@@ -494,6 +502,9 @@ struct nameidata {
+  * to know the _real_ pathname, not the user-supplied one, in case
+@@ -493,8 +505,11 @@
+ 	struct qstr	last;
  	struct path	root;
  	struct inode	*inode; /* path.dentry.d_inode */
  	unsigned int	flags;
@@ -172,7 +228,9 @@ index 60b0dc4..538a625 100644
  	unsigned	seq, m_seq;
  	int		last_type;
  	unsigned	depth;
-@@ -520,6 +531,9 @@ static void set_nameidata(struct nameidata *p, int dfd, struct filename *name)
+ 	int		total_link_count;
+@@ -519,8 +534,11 @@
+ 	p->name = name;
  	p->total_link_count = old ? old->total_link_count : 0;
  	p->saved = old;
  	current->nameidata = p;
@@ -182,7 +240,9 @@ index 60b0dc4..538a625 100644
  }
  
  static void restore_nameidata(void)
-@@ -1592,6 +1606,14 @@ static struct dentry *lookup_dcache(const struct qstr *name,
+ {
+@@ -1591,8 +1609,16 @@
+ 			dput(dentry);
  			return ERR_PTR(error);
  		}
  	}
@@ -197,7 +257,9 @@ index 60b0dc4..538a625 100644
  	return dentry;
  }
  
-@@ -1608,6 +1630,9 @@ static struct dentry *__lookup_hash(const struct qstr *name,
+ /*
+@@ -1607,8 +1633,11 @@
+ {
  	struct dentry *dentry = lookup_dcache(name, base, flags);
  	struct dentry *old;
  	struct inode *dir = base->d_inode;
@@ -207,7 +269,9 @@ index 60b0dc4..538a625 100644
  
  	if (dentry)
  		return dentry;
-@@ -1617,6 +1642,9 @@ static struct dentry *__lookup_hash(const struct qstr *name,
+ 
+@@ -1616,16 +1645,39 @@
+ 	if (unlikely(IS_DEADDIR(dir)))
  		return ERR_PTR(-ENOENT);
  
  	dentry = d_alloc(base, name);
@@ -217,7 +281,8 @@ index 60b0dc4..538a625 100644
  	if (unlikely(!dentry))
  		return ERR_PTR(-ENOMEM);
  
-@@ -1625,6 +1653,26 @@ static struct dentry *__lookup_hash(const struct qstr *name,
+ 	old = dir->i_op->lookup(dir, dentry, flags);
+ 	if (unlikely(old)) {
  		dput(dentry);
  		dentry = old;
  	}
@@ -244,7 +309,9 @@ index 60b0dc4..538a625 100644
  	return dentry;
  }
  
-@@ -1636,6 +1684,9 @@ static int lookup_fast(struct nameidata *nd,
+ static int lookup_fast(struct nameidata *nd,
+@@ -1635,8 +1687,11 @@
+ 	struct vfsmount *mnt = nd->path.mnt;
  	struct dentry *dentry, *parent = nd->path.dentry;
  	int status = 1;
  	int err;
@@ -254,7 +321,9 @@ index 60b0dc4..538a625 100644
  
  	/*
  	 * Rename seqlock is not required here because in the off chance
-@@ -1646,6 +1697,16 @@ static int lookup_fast(struct nameidata *nd,
+ 	 * of a false negative due to a concurrent rename, the caller is
+@@ -1645,8 +1700,18 @@
+ 	if (nd->flags & LOOKUP_RCU) {
  		unsigned seq;
  		bool negative;
  		dentry = __d_lookup_rcu(parent, &nd->last, &seq);
@@ -271,7 +340,9 @@ index 60b0dc4..538a625 100644
  		if (unlikely(!dentry)) {
  			if (unlazy_walk(nd))
  				return -ECHILD;
-@@ -1692,6 +1753,16 @@ static int lookup_fast(struct nameidata *nd,
+ 			return 0;
+@@ -1691,8 +1756,18 @@
+ 			/* we'd been told to redo it in non-rcu mode */
  			status = d_revalidate(dentry, nd->flags);
  	} else {
  		dentry = __d_lookup(parent, &nd->last);
@@ -288,7 +359,9 @@ index 60b0dc4..538a625 100644
  		if (unlikely(!dentry))
  			return 0;
  		status = d_revalidate(dentry, nd->flags);
-@@ -1723,12 +1794,19 @@ static struct dentry *__lookup_slow(const struct qstr *name,
+ 	}
+@@ -1722,14 +1797,21 @@
+ {
  	struct dentry *dentry, *old;
  	struct inode *inode = dir->d_inode;
  	DECLARE_WAIT_QUEUE_HEAD_ONSTACK(wq);
@@ -308,7 +381,9 @@ index 60b0dc4..538a625 100644
  	if (IS_ERR(dentry))
  		return dentry;
  	if (unlikely(!d_in_lookup(dentry))) {
-@@ -1738,6 +1816,12 @@ static struct dentry *__lookup_slow(const struct qstr *name,
+ 		if (!(flags & LOOKUP_NO_REVAL)) {
+@@ -1737,8 +1819,14 @@
+ 			if (unlikely(error <= 0)) {
  				if (!error) {
  					d_invalidate(dentry);
  					dput(dentry);
@@ -321,7 +396,9 @@ index 60b0dc4..538a625 100644
  					goto again;
  				}
  				dput(dentry);
-@@ -1752,6 +1836,19 @@ static struct dentry *__lookup_slow(const struct qstr *name,
+ 				dentry = ERR_PTR(error);
+@@ -1751,8 +1839,21 @@
+ 			dput(dentry);
  			dentry = old;
  		}
  	}
@@ -341,7 +418,9 @@ index 60b0dc4..538a625 100644
  	return dentry;
  }
  
-@@ -1882,6 +1979,11 @@ static int walk_component(struct nameidata *nd, int flags)
+ static struct dentry *lookup_slow(const struct qstr *name,
+@@ -1881,8 +1982,13 @@
+ 	err = lookup_fast(nd, &path, &inode, &seq);
  	if (unlikely(err <= 0)) {
  		if (err < 0)
  			return err;
@@ -353,7 +432,9 @@ index 60b0dc4..538a625 100644
  		path.dentry = lookup_slow(&nd->last, nd->path.dentry,
  					  nd->flags);
  		if (IS_ERR(path.dentry))
-@@ -2155,7 +2257,15 @@ static int link_path_walk(const char *name, struct nameidata *nd)
+ 			return PTR_ERR(path.dentry);
+@@ -2154,9 +2260,17 @@
+ 	/* At this point we know we have a real path component. */
  	for(;;) {
  		u64 hash_len;
  		int type;
@@ -369,7 +450,9 @@ index 60b0dc4..538a625 100644
  		err = may_lookup(nd);
  		if (err)
  			return err;
-@@ -2343,6 +2453,9 @@ static inline int lookup_last(struct nameidata *nd)
+ 
+@@ -2342,8 +2456,11 @@
+ static inline int lookup_last(struct nameidata *nd)
  {
  	if (nd->last_type == LAST_NORM && nd->last.name[nd->last.len])
  		nd->flags |= LOOKUP_FOLLOW | LOOKUP_DIRECTORY;
@@ -379,21 +462,65 @@ index 60b0dc4..538a625 100644
  
  	nd->flags &= ~LOOKUP_PARENT;
  	return walk_component(nd, 0);
-@@ -3288,6 +3401,13 @@ static int lookup_open(struct nameidata *nd, struct path *path,
+ }
+@@ -3281,17 +3398,40 @@
+ 	struct dentry *dentry;
+ 	int error, create_error = 0;
+ 	umode_t mode = op->mode;
+ 	DECLARE_WAIT_QUEUE_HEAD_ONSTACK(wq);
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	bool found_sus_path = false;
++	bool is_nd_state_open_last = (nd->state & ND_STATE_OPEN_LAST);
++#endif
+ 
+ 	if (unlikely(IS_DEADDIR(dir_inode)))
+ 		return -ENOENT;
  
  	file->f_mode &= ~FMODE_CREATED;
  	dentry = d_lookup(dir, &nd->last);
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (dentry && !IS_ERR(dentry) && dentry->d_inode &&
++	if (is_nd_state_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
 +	    susfs_is_inode_sus_path(dentry->d_inode)) {
++		if (d_in_lookup(dentry))
++			d_lookup_done(dentry);
 +		dput(dentry);
-+		return -ENOENT;
++		dentry = NULL;
++		found_sus_path = true;
 +	}
 +#endif
  	for (;;) {
  		if (!dentry) {
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++			if (found_sus_path) {
++				dentry = d_alloc_parallel(dir, &susfs_fake_qstr_name, &wq);
++				goto skip_orig_flow;
++			}
++#endif
  			dentry = d_alloc_parallel(dir, &nd->last, &wq);
-@@ -3387,6 +3507,13 @@ static int lookup_open(struct nameidata *nd, struct path *path,
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++skip_orig_flow:
++#endif
+ 			if (IS_ERR(dentry))
+ 				return PTR_ERR(dentry);
+ 		}
+ 		if (d_in_lookup(dentry))
+@@ -3344,9 +3484,14 @@
+ 		 */
+ 		goto no_open;
+ 	}
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (dir_inode->i_op->atomic_open &&
++	    !(nd->dfd != -1 && susfs_open_redirect_should_bypass_atomic_open())) {
++#else
+ 	if (dir_inode->i_op->atomic_open) {
++#endif
+ 		error = atomic_open(nd, dentry, path, file, op, open_flag,
+ 				    mode);
+ 		if (unlikely(error == -ENOENT) && create_error)
+ 			error = create_error;
+@@ -3386,8 +3531,15 @@
+ 		error = create_error;
  		goto out_dput;
  	}
  out_no_open:
@@ -407,7 +534,63 @@ index 60b0dc4..538a625 100644
  	path->dentry = dentry;
  	path->mnt = nd->path.mnt;
  	return 0;
-@@ -3415,6 +3542,10 @@ static int do_last(struct nameidata *nd,
+ 
+@@ -3395,9 +3547,43 @@
+ 	dput(dentry);
+ 	return error;
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ /*
++ * Redirect an already-resolved inode before VFS opens it.
++ * filename_lookup() consumes the returned filename on success and failure.
++ */
++static int susfs_open_redirect_path(struct nameidata *nd, struct path *path,
++				    unsigned int lookup_flags)
++{
++	struct filename *redirected;
++	struct path redirected_path;
++	struct inode *inode = d_backing_inode(path->dentry);
++	int error;
++
++	if (nd->dfd == -1 || !inode ||
++	    !SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode))
++		return 0;
++
++	redirected = susfs_open_redirect_spoof_do_sys_openat(inode);
++	if (IS_ERR(redirected))
++		return PTR_ERR(redirected);
++	if (!redirected)
++		return 0;
++
++	error = filename_lookup(nd->dfd, redirected, lookup_flags,
++				&redirected_path, NULL);
++	if (error)
++		return error;
++
++	path_put(path);
++	*path = redirected_path;
++	return 1;
++}
++#endif
++
++/*
+  * Handle the last step of open()
+  */
+ static int do_last(struct nameidata *nd,
+ 		   struct file *file, const struct open_flags *op)
+@@ -3407,15 +3593,22 @@
+ 	umode_t dir_mode = nd->inode->i_mode;
+ 	int open_flag = op->open_flag;
+ 	bool will_truncate = (open_flag & O_TRUNC) != 0;
+ 	bool got_write = false;
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	bool susfs_redirect_checked = false;
++#endif
+ 	int acc_mode = op->acc_mode;
+ 	unsigned seq;
+ 	struct inode *inode;
+ 	struct path path;
  	int error;
  
  	nd->flags &= ~LOOKUP_PARENT;
@@ -418,7 +601,128 @@ index 60b0dc4..538a625 100644
  	nd->flags |= op->intent;
  
  	if (nd->last_type != LAST_NORM) {
-@@ -4886,6 +5017,11 @@ int readlink_copy(char __user *buffer, int buflen, const char *link)
+ 		error = handle_dots(nd, nd->last_type);
+@@ -3508,8 +3701,22 @@
+ 	error = follow_managed(&path, nd);
+ 	if (unlikely(error < 0))
+ 		return error;
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	/* O_CREAT and ref-walk opens reach here with a referenced path. */
++	error = susfs_open_redirect_path(nd, &path,
++			(op->lookup_flags | nd->flags) &
++			(LOOKUP_FOLLOW | LOOKUP_DIRECTORY | LOOKUP_REVAL |
++			 LOOKUP_NO_REVAL | LOOKUP_AUTOMOUNT | LOOKUP_DOWN |
++			 LOOKUP_EMPTY));
++	if (error < 0) {
++		path_put(&path);
++		return error;
++	}
++	susfs_redirect_checked = true;
++#endif
++
+ 	if (unlikely(d_is_negative(path.dentry))) {
+ 		path_to_nameidata(&path, nd);
+ 		return -ENOENT;
+ 	}
+@@ -3534,8 +3741,21 @@
+ 	/* Why this, you ask?  _Now_ we might have grown LOOKUP_JUMPED... */
+ 	error = complete_walk(nd);
+ 	if (error)
+ 		return error;
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (!susfs_redirect_checked) {
++		error = susfs_open_redirect_path(nd, &nd->path,
++				(op->lookup_flags | nd->flags) &
++				(LOOKUP_FOLLOW | LOOKUP_DIRECTORY | LOOKUP_REVAL |
++			 LOOKUP_NO_REVAL | LOOKUP_AUTOMOUNT | LOOKUP_DOWN |
++			 LOOKUP_EMPTY));
++		if (error < 0)
++			goto out;
++		if (error > 0)
++			nd->inode = d_backing_inode(nd->path.dentry);
++	}
++#endif
+ 	audit_inode(nd->name, nd->path.dentry, 0);
+ 	if (open_flag & O_CREAT) {
+ 		error = -EISDIR;
+ 		if (d_is_dir(nd->path.dentry))
+@@ -3622,11 +3842,36 @@
+ static int do_tmpfile(struct nameidata *nd, unsigned flags,
+ 		const struct open_flags *op,
+ 		struct file *file)
+ {
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	int old_dfd = nd->dfd;
++	struct filename *fake_filename = NULL;
++#endif
+ 	struct dentry *child;
+ 	struct path path;
+ 	int error = path_lookupat(nd, flags | LOOKUP_DIRECTORY, &path);
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (!error && old_dfd != -1 &&
++	    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(path.dentry->d_inode)) {
++		struct path fake_path;
++
++		fake_filename = susfs_open_redirect_spoof_do_sys_openat(path.dentry->d_inode);
++		if (IS_ERR(fake_filename)) {
++			error = PTR_ERR(fake_filename);
++			path_put(&path);
++			return error;
++		}
++		if (fake_filename) {
++			error = filename_lookup(old_dfd, fake_filename,
++					 flags | LOOKUP_DIRECTORY, &fake_path, NULL);
++			path_put(&path);
++			if (unlikely(error))
++				return error;
++			path = fake_path;
++		}
++	}
++#endif
+ 	if (unlikely(error))
+ 		return error;
+ 	error = mnt_want_write(path.mnt);
+ 	if (unlikely(error))
+@@ -3652,11 +3897,36 @@
+ }
+ 
+ static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
+ {
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	int old_dfd = nd->dfd;
++	struct filename *fake_filename = NULL;
++#endif
+ 	struct path path;
+ 	int error = path_lookupat(nd, flags, &path);
+ 	if (!error) {
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		if (old_dfd != -1 &&
++		    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(path.dentry->d_inode)) {
++			struct path fake_path;
++
++			fake_filename = susfs_open_redirect_spoof_do_sys_openat(path.dentry->d_inode);
++			if (IS_ERR(fake_filename)) {
++				error = PTR_ERR(fake_filename);
++				path_put(&path);
++				return error;
++			}
++			if (fake_filename) {
++				error = filename_lookup(old_dfd, fake_filename, flags,
++						 &fake_path, NULL);
++				path_put(&path);
++				if (unlikely(error))
++					return error;
++				path = fake_path;
++			}
++		}
++#endif
+ 		audit_inode(nd->name, path.dentry, 0);
+ 		error = vfs_open(&path, file);
+ 		path_put(&path);
+ 	}
+@@ -4885,15 +5155,29 @@
+  * Does not touch atime.  That's up to the caller if necessary
   *
   * Does not call security hook.
   */
@@ -430,8 +734,26 @@ index 60b0dc4..538a625 100644
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
+ 	DEFINE_DELAYED_CALL(done);
+ 	const char *link;
+ 	int res;
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
++		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer,
++							     buflen);
++		if (res != -ENOENT)
++			return res;
++	}
++#endif
++
+ 	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
+ 		if (unlikely(inode->i_op->readlink))
+ 			return inode->i_op->readlink(dentry, buffer, buflen);
+ 
+
 diff --git a/fs/namespace.c b/fs/namespace.c
-index 176bccd..a69078f 100644
+index 176bccdf6f3060689213d87b51b190cdbf5bce33..e9ac83befe692ee55a32fb94b5286af1c8fdc503 100644
 --- a/fs/namespace.c
 +++ b/fs/namespace.c
 @@ -30,10 +30,21 @@
@@ -798,52 +1120,85 @@ index 176bccd..a69078f 100644
  	new = copy_tree(old, old->mnt.mnt_root, copy_flags);
  	if (IS_ERR(new)) {
  		namespace_unlock();
-@@ -4166,3 +4390,43 @@ const struct proc_ns_operations mntns_operations = {
+@@ -4166,3 +4390,76 @@ const struct proc_ns_operations mntns_operations = {
  	.install	= mntns_install,
  	.owner		= mntns_owner,
  };
 +
 +#ifdef CONFIG_KSU_SUSFS
-+/* - To retrieve the non sus mnt_id from mount */
-+int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt) {
++/* - To retrieve the non sus mnt_id from mount. */
++int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt)
++{
 +	struct mount *mnt = orig_mnt;
 +	int mnt_id;
++
++	if (WARN_ON_ONCE(!mnt))
++		return -1;
 +
 +	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID)
 +		return mnt->mnt_id;
 +
 +	lock_mount_hash();
-+	for (; mnt && mnt->mnt_parent && mnt != mnt->mnt_parent && mnt->mnt_id >= DEFAULT_KSU_MNT_ID; mnt = mnt->mnt_parent) { }
-+	mnt_id = mnt->mnt_id;
++	while (mnt->mnt_parent && mnt != mnt->mnt_parent &&
++	       mnt->mnt_id >= DEFAULT_KSU_MNT_ID)
++		mnt = mnt->mnt_parent;
++	mnt_id = mnt->mnt_id < DEFAULT_KSU_MNT_ID ? mnt->mnt_id : -1;
 +	unlock_mount_hash();
 +	return mnt_id;
 +}
 +
-+/* - To retrieve the non sus vfsmount from vfsmount, takes a reference on &mnt->mnt and mnt->mnt.mnt_root */
-+struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt) {
-+	struct mount *mnt = real_mount(vfsmnt);
++/*
++ * Return a referenced non-SUS vfsmount and root dentry.  The caller must
++ * release both references with mntput() and dput().  Never return the input
++ * mount as a fallback: if no non-SUS ancestor can be found, callers must
++ * take their explicit failure path rather than accidentally exposing a SUS
++ * mount as the supposed clean mount.
++ */
++struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt)
++{
++	struct mount *mnt;
++	struct dentry *root;
 +
-+	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID) {
++	if (WARN_ON_ONCE(!vfsmnt))
++		return NULL;
++
++	mnt = real_mount(vfsmnt);
++	if (mnt->mnt_id >= DEFAULT_KSU_MNT_ID) {
++		/* Mount ancestry is protected by mount_lock while walking it. */
++		lock_mount_hash();
++		while (mnt->mnt_parent && mnt != mnt->mnt_parent &&
++		       mnt->mnt_id >= DEFAULT_KSU_MNT_ID)
++			mnt = mnt->mnt_parent;
++
++		/* A root still tagged as SUS is not a valid clean fallback. */
++		if (mnt->mnt_id >= DEFAULT_KSU_MNT_ID) {
++			unlock_mount_hash();
++			return NULL;
++		}
++
++		root = mnt->mnt.mnt_root;
++		if (!root || IS_ERR(root)) {
++			unlock_mount_hash();
++			return NULL;
++		}
++
 +		mntget(&mnt->mnt);
-+		dget(mnt->mnt.mnt_root);
++		dget(root);
++		unlock_mount_hash();
 +		return &mnt->mnt;
 +	}
 +
-+	lock_mount_hash();
-+	for (; mnt && mnt->mnt_parent && mnt != mnt->mnt_parent && mnt->mnt_id >= DEFAULT_KSU_MNT_ID; mnt = mnt->mnt_parent) { }
++	/* The caller's path already pins this non-SUS mount while we get refs. */
++	root = mnt->mnt.mnt_root;
++	if (!root || IS_ERR(root))
++		return NULL;
 +	mntget(&mnt->mnt);
-+	if (!mnt->mnt.mnt_root || IS_ERR(mnt->mnt.mnt_root)) {
-+		mntput(&mnt->mnt);
-+		unlock_mount_hash();
-+		return vfsmnt;
-+	}
-+	dget(mnt->mnt.mnt_root);
-+	unlock_mount_hash();
++	dget(root);
 +	return &mnt->mnt;
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS
+
 diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
-index 7df9ad4..f4f2572 100644
 --- a/fs/notify/fdinfo.c
 +++ b/fs/notify/fdinfo.c
 @@ -13,6 +13,9 @@
@@ -856,52 +1211,23 @@ index 7df9ad4..f4f2572 100644
  
  #include "inotify/inotify.h"
  #include "fdinfo.h"
-@@ -22,16 +25,32 @@
+@@ -22,6 +25,15 @@
  
  #if defined(CONFIG_INOTIFY_USER) || defined(CONFIG_FANOTIFY)
  
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
 +extern void susfs_sus_kstat_spoof_inotify_fdinfo(unsigned long *out_target_ino, dev_t *out_target_dev);
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+static void show_fdinfo(struct seq_file *m, struct file *f,
-+			void (*show)(struct seq_file *m,
-+				     struct fsnotify_mark *mark,
-+					 struct file *file))
-+#else
  static void show_fdinfo(struct seq_file *m, struct file *f,
  			void (*show)(struct seq_file *m,
  				     struct fsnotify_mark *mark))
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- {
- 	struct fsnotify_group *group = f->private_data;
- 	struct fsnotify_mark *mark;
- 
- 	mutex_lock(&group->mark_mutex);
- 	list_for_each_entry(mark, &group->marks_list, g_list) {
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+		show(m, mark, f);
-+#else
- 		show(m, mark);
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- 		if (seq_has_overflowed(m))
- 			break;
- 	}
-@@ -73,7 +92,11 @@ static void show_mark_fhandle(struct seq_file *m, struct inode *inode)
- 
- #ifdef CONFIG_INOTIFY_USER
- 
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+static void inotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark, struct file *file)
-+#else
- static void inotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark)
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- {
- 	struct inotify_inode_mark *inode_mark;
- 	struct inode *inode;
-@@ -84,6 +107,61 @@ static void inotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark)
+@@ -84,6 +96,24 @@
  	inode_mark = container_of(mark, struct inotify_inode_mark, fsn_mark);
  	inode = igrab(fsnotify_conn_inode(mark->connector));
  	if (inode) {
@@ -923,51 +1249,37 @@ index 7df9ad4..f4f2572 100644
 +		}
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +
-+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+		if (likely(susfs_is_current_proc_umounted())) {
-+			struct mount *mnt = real_mount(file->f_path.mnt);
-+			if (mnt->mnt_id >= DEFAULT_KSU_MNT_ID) {
-+				struct path path;
-+				char *pathname = kmalloc(PAGE_SIZE, GFP_KERNEL);
-+				char *dpath;
-+				if (!pathname) {
-+					goto orig_flow;
-+				}
-+				dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
-+				if (!dpath) {
-+					goto out_kfree;
-+				}
-+				if (kern_path(dpath, 0, &path)) {
-+					goto out_kfree;
-+				}
-+				if (!d_backing_inode(path.dentry)) {
-+					goto out_path_put;
-+				}
-+				seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
-+						inode_mark->wd, d_backing_inode(path.dentry)->i_ino, d_backing_inode(path.dentry)->i_sb->s_dev,
-+						inotify_mark_user_mask(mark));
-+				show_mark_fhandle(m, d_backing_inode(path.dentry));
-+				seq_putc(m, '\n');
-+				path_put(&path);
-+				kfree(pathname);
-+				iput(inode);
-+				return;
-+out_path_put:
-+				path_put(&path);
-+out_kfree:
-+				kfree(pathname);
-+			}
-+		}
-+orig_flow:
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
  		seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
  			   inode_mark->wd, inode->i_ino, inode->i_sb->s_dev,
  			   inotify_mark_user_mask(mark));
+@@ -122,9 +152,20 @@
+ 		iput(inode);
+ 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_VFSMOUNT) {
+ 		struct mount *mnt = fsnotify_conn_mount(mark->connector);
++		int mnt_id = mnt->mnt_id;
+ 
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++		/* Do not expose a SUSFS-hidden mount ID through fanotify fdinfo. */
++		if (susfs_is_current_proc_umounted()) {
++			mnt_id = susfs_get_non_sus_mnt_id_from_mnt(mnt);
++			/* No visible ancestor means this mount mark must stay hidden. */
++			if (mnt_id < 0)
++				return;
++		}
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++
+ 		seq_printf(m, "fanotify mnt_id:%x mflags:%x mask:%x ignored_mask:%x\n",
+-			   mnt->mnt_id, mflags, mark->mask, mark->ignored_mask);
++			   mnt_id, mflags, mark->mask, mark->ignored_mask);
+ 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_SB) {
+ 		struct super_block *sb = fsnotify_conn_sb(mark->connector);
+ 
+
 diff --git a/fs/open.c b/fs/open.c
-index 3f9f5fd..b9917cb 100644
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -33,8 +33,22 @@
+@@ -32,10 +32,24 @@
+ #include <linux/ima.h>
  #include <linux/dnotify.h>
  #include <linux/compat.h>
  
@@ -975,14 +1287,14 @@ index 3f9f5fd..b9917cb 100644
 +#include <linux/susfs_def.h>
 +#endif
 +
++
  #include "internal.h"
  
 +#ifdef CONFIG_KSU
-+#ifdef CONFIG_KSU_SUSFS
-+extern int ksu_handle_faccessat(int *dfd, struct filename **filename_user, int *mode, int *flags);
-+extern bool ksu_su_compat_enabled;
-+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
-+#else
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
++extern int ksu_handle_faccessat_kernel(int *dfd, struct filename **filename_user, int *mode, int *flags);
++extern bool ksu_su_compat_is_enabled(void);
++#elif !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
 +#endif
 +#endif
@@ -990,28 +1302,32 @@ index 3f9f5fd..b9917cb 100644
  int do_truncate(struct dentry *dentry, loff_t length, unsigned int time_attrs,
  	struct file *filp)
  {
-@@ -354,6 +368,12 @@ long do_faccessat(int dfd, const char __user *filename, int mode)
+ 	int ret;
+@@ -353,8 +367,14 @@
+ 	struct inode *inode;
  	int res;
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  
-+#ifdef CONFIG_KSU_SUSFS
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	struct filename *fname;
 +#endif
-+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
++#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
 +#endif
  	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
  		return -EINVAL;
  
-@@ -395,7 +415,16 @@ long do_faccessat(int dfd, const char __user *filename, int mode)
+ 	override_cred = prepare_creds();
+@@ -394,9 +414,18 @@
+ 	override_cred->non_rcu = 1;
  
  	old_cred = override_creds(override_cred);
  retry:
-+#ifdef CONFIG_KSU_SUSFS
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	fname = getname_flags(filename, lookup_flags, NULL);
 +	if (!IS_ERR(fname) && !susfs_is_current_proc_no_su() &&
-+	    ksu_su_compat_enabled && __ksu_is_allow_uid_for_current(current_uid().val))
-+		ksu_handle_faccessat(&dfd, &fname, &mode, NULL);
++	    ksu_su_compat_is_enabled())
++		ksu_handle_faccessat_kernel(&dfd, &fname, &mode, NULL);
 +	/* filename_lookup consumes fname, including failure paths. */
 +	res = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
 +#else
@@ -1020,8 +1336,10 @@ index 3f9f5fd..b9917cb 100644
  	if (res)
  		goto out;
  
+ 	inode = d_backing_inode(path.dentry);
+
 diff --git a/fs/proc/Makefile b/fs/proc/Makefile
-index ead487e..11696b1 100644
+index ead487e8051087d2d81889673737653567874ee9..11696b17cb5f1bfc013677e3bb92af05d01d91cf 100644
 --- a/fs/proc/Makefile
 +++ b/fs/proc/Makefile
 @@ -33,3 +33,5 @@ proc-$(CONFIG_PROC_KCORE)	+= kcore.o
@@ -1030,8 +1348,9 @@ index ead487e..11696b1 100644
  proc-$(CONFIG_PROC_PAGE_MONITOR)	+= page.o
 +
 +proc-$(CONFIG_BOOT_CONFIG) += bootconfig.o
+
 diff --git a/fs/proc/base.c b/fs/proc/base.c
-index 791ade1..beebee3 100644
+index 791ade1d1019a766952cec8465dc8b5c07e70c5b..3f5c1b369d68219a1fdb896481bcc724a807ada8 100644
 --- a/fs/proc/base.c
 +++ b/fs/proc/base.c
 @@ -97,6 +97,10 @@
@@ -1045,7 +1364,7 @@ index 791ade1..beebee3 100644
  #include <trace/events/oom.h>
  #include "internal.h"
  #include "fd.h"
-@@ -1787,6 +1791,10 @@ static const char *proc_pid_get_link(struct dentry *dentry,
+@@ -1787,6 +1791,10 @@ out:
  	return ERR_PTR(error);
  }
  
@@ -1074,7 +1393,55 @@ index 791ade1..beebee3 100644
  	pathname = d_path(path, tmp, PAGE_SIZE);
  	len = PTR_ERR(pathname);
  	if (IS_ERR(pathname))
-@@ -2365,6 +2384,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
+@@ -2116,6 +2135,7 @@ static int map_files_d_revalidate(struct dentry *dentry, unsigned int flags)
+ {
+ 	unsigned long vm_start, vm_end;
+ 	bool exact_vma_exists = false;
++	struct vm_area_struct *vma;
+ 	struct mm_struct *mm = NULL;
+ 	struct task_struct *task;
+ 	struct inode *inode;
+@@ -2136,8 +2156,13 @@ static int map_files_d_revalidate(struct dentry *dentry, unsigned int flags)
+ 	if (!dname_to_vma_addr(dentry, &vm_start, &vm_end)) {
+ 		status = down_read_killable(&mm->mmap_sem);
+ 		if (!status) {
+-			exact_vma_exists = !!find_exact_vma(mm, vm_start,
+-							    vm_end);
++			vma = find_exact_vma(mm, vm_start, vm_end);
++			exact_vma_exists = !!vma;
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++			if (vma && vma->vm_file &&
++			    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++				exact_vma_exists = false;
++#endif
+ 			up_read(&mm->mmap_sem);
+ 		}
+ 	}
+@@ -2191,6 +2216,11 @@ static int map_files_get_link(struct dentry *dentry, struct path *path)
+ 
+ 	rc = -ENOENT;
+ 	vma = find_exact_vma(mm, vm_start, vm_end);
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++	if (vma && vma->vm_file &&
++	    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++		vma = NULL;
++#endif
+ 	if (vma && vma->vm_file) {
+ 		*path = vma->vm_file->f_path;
+ 		path_get(path);
+@@ -2293,6 +2323,11 @@ static struct dentry *proc_map_files_lookup(struct inode *dir,
+ 	vma = find_exact_vma(mm, vm_start, vm_end);
+ 	if (!vma)
+ 		goto out_no_vma;
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++	if (vma->vm_file &&
++	    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++		goto out_no_vma;
++#endif
+ 
+ 	if (vma->vm_file)
+ 		result = proc_map_files_instantiate(dentry, task,
+@@ -2365,6 +2400,10 @@ proc_map_files_readdir(struct file *file, struct dir_context *ctx)
  	for (vma = mm->mmap, pos = 2; vma; vma = vma->vm_next) {
  		if (!vma->vm_file)
  			continue;
@@ -1085,17 +1452,20 @@ index 791ade1..beebee3 100644
  		if (++pos <= ctx->pos)
  			continue;
  
+
 diff --git a/fs/proc/bootconfig.c b/fs/proc/bootconfig.c
 new file mode 100644
-index 0000000..53acc4f
+index 0000000000000000000000000000000000000000..bb1e5df0b2610776c57569dd6edde91daffd32c1
 --- /dev/null
 +++ b/fs/proc/bootconfig.c
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,132 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * /proc/bootconfig - Extra boot configuration
 + */
 +#include <linux/fs.h>
++#include <linux/kernel.h>
++#include <linux/limits.h>
 +#include <linux/init.h>
 +#include <linux/printk.h>
 +#include <linux/proc_fs.h>
@@ -1123,30 +1493,54 @@ index 0000000..53acc4f
 +	return 0;
 +}
 +
-+/* Rest size of buffer */
-+#define rest(dst, end) ((end) > (dst) ? (end) - (dst) : 0)
-+
-+/* Return the needed total length if @size is 0 */
++/*
++ * Serialize the parsed bootconfig tree.  When @dst is NULL or @size is zero,
++ * only calculate the required length; never advance or compare a NULL pointer.
++ */
 +static int __init copy_xbc_key_value_list(char *dst, size_t size)
 +{
 +	struct xbc_node *leaf, *vnode;
-+	char *key, *end = dst + size;
++	char *key;
 +	const char *val;
 +	char q;
-+	int ret = 0;
++	size_t used = 0;
++	int ret = 0, total = 0;
 +
 +	key = kzalloc(XBC_KEYLEN_MAX, GFP_KERNEL);
 +	if (!key)
 +		return -ENOMEM;
 +
++	if (dst && size)
++		dst[0] = '\0';
++
++	/*
++	 * Count bytes independently from copying.  In particular, the size-only
++	 * pass must not call snprintf(NULL, 0, ...): the kernel formatter's
++	 * implementation is not a safe place to rely on NULL pointer arithmetic.
++	 */
++#define append_data(data, data_len) do { \
++		size_t append_len = (data_len); \
++		if (append_len > INT_MAX - total) { \
++			ret = -EOVERFLOW; \
++			goto out; \
++		} \
++		if (dst && used < size) { \
++			size_t copy_len = min_t(size_t, append_len, size - used - 1); \
++			if (copy_len) \
++				memcpy(dst + used, (data), copy_len); \
++			used += copy_len; \
++			dst[used] = '\0'; \
++		} \
++		total += append_len; \
++	} while (0)
++
 +	xbc_for_each_key_value(leaf, val) {
 +		ret = xbc_node_compose_key(leaf, key, XBC_KEYLEN_MAX);
 +		if (ret < 0)
 +			break;
-+		ret = snprintf(dst, rest(dst, end), "%s = ", key);
-+		if (ret < 0)
-+			break;
-+		dst += ret;
++		append_data(key, strlen(key));
++		append_data(" = ", 3);
++
 +		vnode = xbc_node_get_child(leaf);
 +		if (vnode) {
 +			xbc_array_for_each_value(vnode, val) {
@@ -1154,23 +1548,22 @@ index 0000000..53acc4f
 +					q = '\'';
 +				else
 +					q = '"';
-+				ret = snprintf(dst, rest(dst, end), "%c%s%c%s",
-+					q, val, q, xbc_node_is_array(vnode) ? ", " : "\n");
-+				if (ret < 0)
-+					goto out;
-+				dst += ret;
++				append_data(&q, 1);
++				append_data(val, strlen(val));
++				append_data(&q, 1);
++				if (xbc_node_is_array(vnode))
++					append_data(", ", 2);
++				else
++					append_data("\n", 1);
 +			}
 +		} else {
-+			ret = snprintf(dst, rest(dst, end), "\"\"\n");
-+			if (ret < 0)
-+				break;
-+			dst += ret;
++			append_data("\"\"\n", 3);
 +		}
 +	}
 +out:
++#undef append_data
 +	kfree(key);
-+
-+	return ret < 0 ? ret : dst - (end - size);
++	return ret < 0 ? ret : total;
 +}
 +
 +static int __init proc_boot_config_init(void)
@@ -1198,8 +1591,9 @@ index 0000000..53acc4f
 +	return 0;
 +}
 +fs_initcall(proc_boot_config_init);
+
 diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
-index fa762c5..9d7201c 100644
+index fa762c5fbcb28760dcea21953dc7a42938e2443a..9d7201c55a81dfb56fd52354f3c6498f89a5ddc3 100644
 --- a/fs/proc/cmdline.c
 +++ b/fs/proc/cmdline.c
 @@ -3,9 +3,21 @@
@@ -1224,8 +1618,9 @@ index fa762c5..9d7201c 100644
  	seq_puts(m, saved_command_line);
  	seq_putc(m, '\n');
  	return 0;
+
 diff --git a/fs/proc/fd.c b/fs/proc/fd.c
-index 6b634c0..3b5d30e 100644
+index 6b634c0a9b6efe9fdd37d4c8be34bad5e3be774d..3b5d30e4d200ded1159b9f334537456bbdd24882 100644
 --- a/fs/proc/fd.c
 +++ b/fs/proc/fd.c
 @@ -13,11 +13,22 @@
@@ -1281,8 +1676,9 @@ index 6b634c0..3b5d30e 100644
  
  	show_fd_locks(m, file, files);
  	if (seq_has_overflowed(m))
+
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index d17cce4..e38236d 100644
+index d17cce42fe3038068479179d48046f17c9295b44..c4b6fe1c50476c231575bb045f0d10cc2a365a27 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
 @@ -20,6 +20,9 @@
@@ -1373,34 +1769,82 @@ index d17cce4..e38236d 100644
  		last_vma_end = vma->vm_end;
  	}
  
-@@ -1680,6 +1728,9 @@ static ssize_t pagemap_read(struct file *file, char __user *buf,
- 	while (count && (start_vaddr < end_vaddr)) {
- 		int len;
- 		unsigned long end;
-+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+		struct vm_area_struct *vma;
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+@@ -1401,6 +1449,12 @@ static int pagemap_pte_hole(unsigned long start, unsigned long end,
+ 			break;
  
- 		pm.pos = 0;
- 		end = (start_vaddr + PAGEMAP_WALK_SIZE) & PAGEMAP_WALK_MASK;
-@@ -1689,7 +1740,15 @@ static ssize_t pagemap_read(struct file *file, char __user *buf,
- 		ret = down_read_killable(&mm->mmap_sem);
- 		if (ret)
- 			goto out_free;
+ 		/* Addresses in the VMA. */
 +#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+		vma = find_vma(mm, start_vaddr);
-+		if (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
-+			goto bypass_orig_flow;
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
- 		ret = walk_page_range(mm, start_vaddr, end, &pagemap_ops, &pm);
-+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+bypass_orig_flow:
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
- 		up_read(&mm->mmap_sem);
- 		start_vaddr = end;
++		if (vma->vm_file &&
++		    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++			pme = make_pme(0, 0);
++		else
++#endif
+ 		if (vma->vm_flags & VM_SOFTDIRTY)
+ 			pme = make_pme(0, PM_SOFT_DIRTY);
+ 		for (; addr < min(end, vma->vm_end); addr += PAGE_SIZE) {
+@@ -1461,6 +1515,25 @@ static int pagemap_pmd_range(pmd_t *pmdp, unsigned long addr, unsigned long end,
+ 	pte_t *pte, *orig_pte;
+ 	int err = 0;
  
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++	/*
++	 * Keep pagemap's one-entry-per-virtual-page ABI while hiding all page
++	 * state for SUS_MAP files.  Do not skip the range: doing so shifts every
++	 * subsequent entry relative to its virtual address.
++	 */
++	if (vma->vm_file &&
++	    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
++		pagemap_entry_t pme = make_pme(0, 0);
++
++		for (; addr < end; addr += PAGE_SIZE) {
++			err = add_to_pagemap(addr, &pme, pm);
++			if (err)
++				break;
++		}
++		return err;
++	}
++#endif
++
+ #ifdef CONFIG_TRANSPARENT_HUGEPAGE
+ 	ptl = pmd_trans_huge_lock(pmdp, vma);
+ 	if (ptl) {
+@@ -1556,6 +1629,20 @@ static int pagemap_hugetlb_range(pte_t *ptep, unsigned long hmask,
+ 	int err = 0;
+ 	pte_t pte;
+ 
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++	if (vma->vm_file &&
++	    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
++		pagemap_entry_t pme = make_pme(0, 0);
++
++		for (; addr < end; addr += PAGE_SIZE) {
++			err = add_to_pagemap(addr, &pme, pm);
++			if (err)
++				return err;
++		}
++		return 0;
++	}
++#endif
++
+ 	if (vma->vm_flags & VM_SOFTDIRTY)
+ 		flags |= PM_SOFT_DIRTY;
+ 
+@@ -2108,6 +2195,12 @@ static int show_numa_map(struct seq_file *m, void *v)
+ 	if (!mm)
+ 		return 0;
+ 
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++	/* numa_maps prints the file path independently of show_map_vma(). */
++	if (file && SUSFS_IS_INODE_SUS_MAP(file_inode(file)))
++		return 0;
++#endif
++
+ 	/* Ensure we start with an empty set of numa_maps statistics. */
+ 	memset(md, 0, sizeof(*md));
+ 
+
 diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
-index 5b8d065..bc06375 100644
+index 5b8d065fa83ccb4ccb9d1102a5233eeb1d151c33..bc0637522d2b4e18045cbd35f7fbfb579cb9f27e 100644
 --- a/fs/proc_namespace.c
 +++ b/fs/proc_namespace.c
 @@ -12,12 +12,20 @@
@@ -1424,7 +1868,7 @@ index 5b8d065..bc06375 100644
  static __poll_t mounts_poll(struct file *file, poll_table *wait)
  {
  	struct seq_file *m = file->private_data;
-@@ -239,6 +247,158 @@ static int show_vfsstat(struct seq_file *m, struct vfsmount *mnt)
+@@ -239,6 +247,158 @@ out:
  	return err;
  }
  
@@ -1618,71 +2062,25 @@ index 5b8d065..bc06375 100644
  	return mounts_open_common(inode, file, show_vfsstat);
  }
  
-diff --git a/fs/read_write.c b/fs/read_write.c
---- a/fs/read_write.c
-+++ b/fs/read_write.c
-@@ -25,6 +25,15 @@
- #include <linux/uaccess.h>
- #include <asm/unistd.h>
- 
-+#ifdef CONFIG_KSU_SUSFS
-+#include <linux/jump_label.h>
-+#endif
-+
-+#ifdef CONFIG_KSU
-+extern bool ksu_vfs_read_hook;
-+extern int ksu_handle_vfs_read(struct file **file, char __user **buf, size_t *count, loff_t **pos);
-+#endif
-+
- const struct file_operations generic_ro_fops = {
- 	.llseek		= generic_file_llseek,
- 	.read_iter	= generic_file_read_iter,
-@@ -446,6 +455,10 @@ EXPORT_SYMBOL_NS(kernel_read, ANDROID_GKI_VFS_EXPORT_ONLY);
- ssize_t vfs_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
- {
- 	ssize_t ret;
-+#ifdef CONFIG_KSU
-+	if (unlikely(ksu_vfs_read_hook))
-+		ksu_handle_vfs_read(&file, &buf, &count, &pos);
-+#endif
- 
- 	if (!(file->f_mode & FMODE_READ))
- 		return -EBADF;
-@@ -592,8 +605,18 @@ ssize_t ksys_write(unsigned int fd, const char __user *buf, size_t count)
- 	return ret;
- }
- 
-+#ifdef CONFIG_KSU_SUSFS
-+extern struct static_key_true ksu_is_init_rc_hook_enabled;
-+extern int ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr);
-+#endif
-+
- SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)
- {
-+#ifdef CONFIG_KSU_SUSFS
-+	if (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))
-+		ksu_handle_sys_read(fd, &buf, &count);
-+#endif
-+
- 	return ksys_read(fd, buf, count);
- }
- 
+
 diff --git a/fs/readdir.c b/fs/readdir.c
-index 07a3b5b..1e4807d 100644
 --- a/fs/readdir.c
 +++ b/fs/readdir.c
-@@ -24,6 +24,22 @@
+@@ -24,6 +24,25 @@
  
  #include <asm/unaligned.h>
  
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++#ifdef CONFIG_KSU_SUSFS
 +#include <linux/susfs_def.h>
-+extern int susfs_get_data_path(struct path *path);
-+extern bool susfs_is_inode_sus_path(struct inode *inode);
++#endif // #ifdef CONFIG_KSU_SUSFS
++#ifdef CONFIG_KSU_SUSFS_SUS_PATH
++extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
 +static bool susfs_hide_dirent(struct super_block *sb, unsigned long ino)
 +{
-+	struct inode *inode = ilookup(sb, ino);
++	struct inode *inode;
 +	bool hidden;
++
++	inode = ilookup(sb, ino);
 +	if (!inode)
 +		return false;
 +	hidden = susfs_is_inode_sus_path(inode);
@@ -1694,7 +2092,7 @@ index 07a3b5b..1e4807d 100644
  /*
   * Note the "unsafe_put_user() semantics: we goto a
   * label for errors.
-@@ -135,6 +151,9 @@ struct old_linux_dirent {
+@@ -135,6 +154,9 @@
  };
  
  struct readdir_callback {
@@ -1704,7 +2102,7 @@ index 07a3b5b..1e4807d 100644
  	struct dir_context ctx;
  	struct old_linux_dirent __user * dirent;
  	int result;
-@@ -158,6 +177,10 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
+@@ -158,6 +180,10 @@
  		buf->result = -EOVERFLOW;
  		return -EOVERFLOW;
  	}
@@ -1715,42 +2113,17 @@ index 07a3b5b..1e4807d 100644
  	buf->result++;
  	dirent = buf->dirent;
  	if (!access_ok(dirent,
-@@ -179,6 +202,10 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
- SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
- 		struct old_linux_dirent __user *, dirent, unsigned int, count)
- {
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	int path_err = -EINVAL;
-+	struct path path;
-+#endif
- 	int error;
- 	struct fd f = fdget_pos(fd);
- 	struct readdir_callback buf = {
-@@ -189,11 +216,23 @@ SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
+@@ -189,6 +215,9 @@
  	if (!f.file)
  		return -EBADF;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	buf.sb = file_inode(f.file)->i_sb;
-+	if (buf.sb->s_magic == FUSE_SUPER_MAGIC) {
-+		path_err = susfs_get_data_path(&path);
-+		if (!path_err)
-+			buf.sb = d_inode(path.dentry)->i_sb;
-+	}
 +#endif
  	error = iterate_dir(f.file, &buf.ctx);
  	if (buf.result)
  		error = buf.result;
- 
- 	fdput_pos(f);
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (!path_err)
-+		path_put(&path);
-+#endif
- 	return error;
- }
- 
-@@ -211,6 +250,9 @@ struct linux_dirent {
+@@ -211,6 +240,9 @@
  };
  
  struct getdents_callback {
@@ -1760,7 +2133,7 @@ index 07a3b5b..1e4807d 100644
  	struct dir_context ctx;
  	struct linux_dirent __user * current_dir;
  	int prev_reclen;
-@@ -243,6 +285,10 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
+@@ -243,6 +275,10 @@
  	prev_reclen = buf->prev_reclen;
  	if (prev_reclen && signal_pending(current))
  		return -EINTR;
@@ -1771,41 +2144,17 @@ index 07a3b5b..1e4807d 100644
  	dirent = buf->current_dir;
  	prev = (void __user *) dirent - prev_reclen;
  	if (!user_access_begin(prev, reclen + prev_reclen))
-@@ -270,6 +316,10 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
- SYSCALL_DEFINE3(getdents, unsigned int, fd,
- 		struct linux_dirent __user *, dirent, unsigned int, count)
- {
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	int path_err = -EINVAL;
-+	struct path path;
-+#endif
- 	struct fd f;
- 	struct getdents_callback buf = {
- 		.ctx.actor = filldir,
-@@ -285,6 +335,14 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
+@@ -285,6 +321,9 @@
  	if (!f.file)
  		return -EBADF;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	buf.sb = file_inode(f.file)->i_sb;
-+	if (buf.sb->s_magic == FUSE_SUPER_MAGIC) {
-+		path_err = susfs_get_data_path(&path);
-+		if (!path_err)
-+			buf.sb = d_inode(path.dentry)->i_sb;
-+	}
 +#endif
  	error = iterate_dir(f.file, &buf.ctx);
  	if (error >= 0)
  		error = buf.error;
-@@ -298,10 +356,17 @@ SYSCALL_DEFINE3(getdents, unsigned int, fd,
- 			error = count - buf.count;
- 	}
- 	fdput_pos(f);
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (!path_err)
-+		path_put(&path);
-+#endif
- 	return error;
+@@ -302,6 +341,9 @@
  }
  
  struct getdents_callback64 {
@@ -1815,7 +2164,7 @@ index 07a3b5b..1e4807d 100644
  	struct dir_context ctx;
  	struct linux_dirent64 __user * current_dir;
  	int prev_reclen;
-@@ -328,6 +393,10 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
+@@ -328,6 +370,10 @@
  	prev_reclen = buf->prev_reclen;
  	if (prev_reclen && signal_pending(current))
  		return -EINTR;
@@ -1826,44 +2175,17 @@ index 07a3b5b..1e4807d 100644
  	dirent = buf->current_dir;
  	prev = (void __user *)dirent - prev_reclen;
  	if (!user_access_begin(prev, reclen + prev_reclen))
-@@ -356,6 +425,10 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
- int ksys_getdents64(unsigned int fd, struct linux_dirent64 __user *dirent,
- 		    unsigned int count)
- {
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	int path_err = -EINVAL;
-+	struct path path;
-+#endif
- 	struct fd f;
- 	struct getdents_callback64 buf = {
- 		.ctx.actor = filldir64,
-@@ -371,6 +444,14 @@ int ksys_getdents64(unsigned int fd, struct linux_dirent64 __user *dirent,
+@@ -371,6 +417,9 @@
  	if (!f.file)
  		return -EBADF;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	buf.sb = file_inode(f.file)->i_sb;
-+	if (buf.sb->s_magic == FUSE_SUPER_MAGIC) {
-+		path_err = susfs_get_data_path(&path);
-+		if (!path_err)
-+			buf.sb = d_inode(path.dentry)->i_sb;
-+	}
 +#endif
  	error = iterate_dir(f.file, &buf.ctx);
  	if (error >= 0)
  		error = buf.error;
-@@ -385,6 +466,10 @@ int ksys_getdents64(unsigned int fd, struct linux_dirent64 __user *dirent,
- 			error = count - buf.count;
- 	}
- 	fdput_pos(f);
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (!path_err)
-+		path_put(&path);
-+#endif
- 	return error;
- }
- 
-@@ -404,6 +489,9 @@ struct compat_old_linux_dirent {
+@@ -404,6 +453,9 @@
  };
  
  struct compat_readdir_callback {
@@ -1873,7 +2195,7 @@ index 07a3b5b..1e4807d 100644
  	struct dir_context ctx;
  	struct compat_old_linux_dirent __user *dirent;
  	int result;
-@@ -428,6 +516,10 @@ static int compat_fillonedir(struct dir_context *ctx, const char *name,
+@@ -428,6 +480,10 @@
  		buf->result = -EOVERFLOW;
  		return -EOVERFLOW;
  	}
@@ -1884,42 +2206,17 @@ index 07a3b5b..1e4807d 100644
  	buf->result++;
  	dirent = buf->dirent;
  	if (!access_ok(dirent,
-@@ -449,6 +541,10 @@ static int compat_fillonedir(struct dir_context *ctx, const char *name,
- COMPAT_SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
- 		struct compat_old_linux_dirent __user *, dirent, unsigned int, count)
- {
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	int path_err = -EINVAL;
-+	struct path path;
-+#endif
- 	int error;
- 	struct fd f = fdget_pos(fd);
- 	struct compat_readdir_callback buf = {
-@@ -459,11 +555,23 @@ COMPAT_SYSCALL_DEFINE3(old_readdir, unsigned int, fd,
+@@ -459,6 +515,9 @@
  	if (!f.file)
  		return -EBADF;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	buf.sb = file_inode(f.file)->i_sb;
-+	if (buf.sb->s_magic == FUSE_SUPER_MAGIC) {
-+		path_err = susfs_get_data_path(&path);
-+		if (!path_err)
-+			buf.sb = d_inode(path.dentry)->i_sb;
-+	}
 +#endif
  	error = iterate_dir(f.file, &buf.ctx);
  	if (buf.result)
  		error = buf.result;
- 
- 	fdput_pos(f);
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (!path_err)
-+		path_put(&path);
-+#endif
- 	return error;
- }
- 
-@@ -475,6 +583,9 @@ struct compat_linux_dirent {
+@@ -475,6 +534,9 @@
  };
  
  struct compat_getdents_callback {
@@ -1929,7 +2226,7 @@ index 07a3b5b..1e4807d 100644
  	struct dir_context ctx;
  	struct compat_linux_dirent __user *current_dir;
  	struct compat_linux_dirent __user *previous;
-@@ -500,6 +611,10 @@ static int compat_filldir(struct dir_context *ctx, const char *name, int namlen,
+@@ -500,6 +562,10 @@
  		buf->error = -EOVERFLOW;
  		return -EOVERFLOW;
  	}
@@ -1940,48 +2237,48 @@ index 07a3b5b..1e4807d 100644
  	dirent = buf->previous;
  	if (dirent) {
  		if (signal_pending(current))
-@@ -531,6 +646,10 @@ static int compat_filldir(struct dir_context *ctx, const char *name, int namlen,
- COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
- 		struct compat_linux_dirent __user *, dirent, unsigned int, count)
- {
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	int path_err = -EINVAL;
-+	struct path path;
-+#endif
- 	struct fd f;
- 	struct compat_linux_dirent __user * lastdirent;
- 	struct compat_getdents_callback buf = {
-@@ -547,6 +666,14 @@ COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
+@@ -547,6 +613,9 @@
  	if (!f.file)
  		return -EBADF;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +	buf.sb = file_inode(f.file)->i_sb;
-+	if (buf.sb->s_magic == FUSE_SUPER_MAGIC) {
-+		path_err = susfs_get_data_path(&path);
-+		if (!path_err)
-+			buf.sb = d_inode(path.dentry)->i_sb;
-+	}
 +#endif
  	error = iterate_dir(f.file, &buf.ctx);
  	if (error >= 0)
  		error = buf.error;
-@@ -558,6 +685,10 @@ COMPAT_SYSCALL_DEFINE3(getdents, unsigned int, fd,
- 			error = count - buf.count;
- 	}
- 	fdput_pos(f);
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	if (!path_err)
-+		path_put(&path);
+
+diff --git a/fs/read_write.c b/fs/read_write.c
+index 301c4a4ba1d05d656d13183252577e230e0c962a..ab74097f38aa0dbbee9d01a6c9daaed433049685 100644
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -25,6 +25,10 @@
+ #include <linux/uaccess.h>
+ #include <asm/unistd.h>
+ 
++#ifdef CONFIG_KSU_SUSFS
++extern void ksu_handle_sys_read(unsigned int fd);
 +#endif
- 	return error;
++
+ const struct file_operations generic_ro_fops = {
+ 	.llseek		= generic_file_llseek,
+ 	.read_iter	= generic_file_read_iter,
+@@ -594,6 +598,9 @@
+ 
+ SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)
+ {
++#ifdef CONFIG_KSU_SUSFS
++	ksu_handle_sys_read(fd);
++#endif
+ 	return ksys_read(fd, buf, count);
  }
- #endif
+ 
+
 diff --git a/fs/stat.c b/fs/stat.c
-index 298eb77..9555f4b 100644
+index 298eb77668a766cf9feafa586bba613a6fe19eeb..732a63803b3dfdbd5da19695b74329d39a16c09e 100644
 --- a/fs/stat.c
 +++ b/fs/stat.c
-@@ -17,9 +17,29 @@
+@@ -17,9 +17,42 @@
  #include <linux/syscalls.h>
  #include <linux/pagemap.h>
  #include <linux/compat.h>
@@ -1995,23 +2292,36 @@ index 298eb77..9555f4b 100644
 +
 +#ifdef CONFIG_KSU
 +#ifdef CONFIG_KSU_SUSFS
-+extern int ksu_handle_stat(int *dfd, struct filename **filename_user, int *flags);
-+extern bool ksu_su_compat_enabled;
-+extern bool __ksu_is_allow_uid_for_current(uid_t uid);
-+#else
++extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);
++#endif
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
++extern int ksu_handle_stat_kernel(int *dfd, struct filename **filename_user, int *flags);
++extern bool ksu_su_compat_is_enabled(void);
++#elif !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
 +#endif
 +#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +extern bool susfs_is_inode_sus_kstat(struct inode *inode, bool *out_is_fuse);
 +extern void susfs_sus_kstat_spoof_generic_fillattr(struct inode *inode, struct kstat *stat, u32 result_mask);
 +#endif
-+extern bool ksu_vfs_read_hook;
-+extern void ksu_handle_vfs_fstat(int fd, loff_t *size);
++#endif
++
++/* Android init calls fstat() before reading init.rc. Keep the return hook
++ * enabled for builtin/manual and branch-link builds; kprobes and syscall-table
++ * backends provide their own newfstat return hooks.
++ */
++#if defined(CONFIG_KSU) && \
++    !defined(CONFIG_KSU_KPROBES_KSUD) && \
++    !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);
++#if defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_COMPAT_STAT64)
++extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
++#endif
 +#endif
  
  /**
   * generic_fillattr - Fill in the basic attributes from the inode struct
-@@ -77,12 +97,28 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+@@ -77,12 +110,28 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
  	if (IS_AUTOMOUNT(inode))
  		stat->attributes |= STATX_ATTR_AUTOMOUNT;
  
@@ -2040,39 +2350,39 @@ index 298eb77..9555f4b 100644
  }
  EXPORT_SYMBOL(vfs_getattr_nosec);
  
-@@ -144,6 +180,10 @@ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
+@@ -144,6 +193,10 @@ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
  	if (f.file) {
  		error = vfs_getattr(&f.file->f_path, stat,
  				    request_mask, query_flags);
-+#ifdef CONFIG_KSU
-+		if (!error && unlikely(ksu_vfs_read_hook))
++#ifdef CONFIG_KSU_SUSFS
++		if (!error)
 +			ksu_handle_vfs_fstat(fd, &stat->size);
 +#endif
  		fdput(f);
  	}
  	return error;
-@@ -171,6 +211,12 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -171,6 +224,12 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
  	struct path path;
  	int error = -EINVAL;
  	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
-+#ifdef CONFIG_KSU_SUSFS
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	struct filename *fname;
 +#endif
-+#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
++#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	ksu_handle_stat(&dfd, &filename, &flags);
 +#endif
  
  	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
  		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
-@@ -184,7 +230,16 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -184,7 +243,16 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
  		lookup_flags |= LOOKUP_EMPTY;
  
  retry:
-+#ifdef CONFIG_KSU_SUSFS
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	fname = getname_flags(filename, lookup_flags, NULL);
 +	if (!IS_ERR(fname) && !susfs_is_current_proc_no_su() &&
-+	    ksu_su_compat_enabled && __ksu_is_allow_uid_for_current(current_uid().val))
-+		ksu_handle_stat(&dfd, &fname, &flags);
++	    ksu_su_compat_is_enabled())
++		ksu_handle_stat_kernel(&dfd, &fname, &flags);
 +	/* filename_lookup consumes fname, including failure paths. */
 +	error = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
 +#else
@@ -2081,8 +2391,36 @@ index 298eb77..9555f4b 100644
  	if (error)
  		goto out;
  
+@@ -378,7 +446,12 @@ SYSCALL_DEFINE2(newfstat, unsigned int, fd, struct stat __user *, statbuf)
+ 
+ 	if (!error)
+ 		error = cp_new_stat(&stat, statbuf);
+-
++#if defined(CONFIG_KSU) && \
++    !defined(CONFIG_KSU_KPROBES_KSUD) && \
++    !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++	if (!error)
++		ksu_handle_newfstat_ret(&fd, &statbuf);
++#endif
+ 	return error;
+ }
+ #endif
+@@ -505,6 +578,12 @@ SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)
+ 
+ 	if (!error)
+ 		error = cp_new_stat64(&stat, statbuf);
++#if defined(CONFIG_KSU) && \
++    !defined(CONFIG_KSU_KPROBES_KSUD) && \
++    !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++	if (!error)
++		ksu_handle_fstat64_ret(&fd, &statbuf);
++#endif
+ 
+ 	return error;
+ }
+
 diff --git a/fs/statfs.c b/fs/statfs.c
-index 4960c69..c07dc7b 100644
+index 4960c69cc47cf9baf4f5c8a998fe6fcb80d94d90..c924ecca699007553f2b634f1fff7f07e6e92f36 100644
 --- a/fs/statfs.c
 +++ b/fs/statfs.c
 @@ -9,8 +9,20 @@
@@ -2149,7 +2487,7 @@ index 4960c69..c07dc7b 100644
  int vfs_get_fsid(struct dentry *dentry, __kernel_fsid_t *fsid)
  {
  	struct kstatfs st;
-@@ -85,6 +133,39 @@ int vfs_statfs(const struct path *path, struct kstatfs *buf)
+@@ -85,6 +133,41 @@ int vfs_statfs(const struct path *path, struct kstatfs *buf)
  {
  	int error;
  
@@ -2169,6 +2507,8 @@ index 4960c69..c07dc7b 100644
 +	if (likely(susfs_is_current_proc_umounted())) {
 +		struct vfsmount *no_sus_vfsmnt = NULL;
 +		no_sus_vfsmnt = susfs_get_non_sus_vfsmnt_from_vfsmnt(path->mnt);
++		if (unlikely(!no_sus_vfsmnt))
++			return -ENOENT;
 +		if (path->mnt == no_sus_vfsmnt) {
 +			dput(no_sus_vfsmnt->mnt_root);
 +			mntput(no_sus_vfsmnt);
@@ -2189,8 +2529,9 @@ index 4960c69..c07dc7b 100644
  	error = statfs_by_dentry(path->dentry, buf);
  	if (!error)
  		buf->f_flags = calculate_f_flags(path->mnt);
+
 diff --git a/fs/super.c b/fs/super.c
-index 8edf44a..0a20967 100644
+index 8edf44a2d3dcc66318adb74ca33a5b29254e0396..0a20967d15fea1a3f569ceef6b3a55522995e8f9 100644
 --- a/fs/super.c
 +++ b/fs/super.c
 @@ -37,6 +37,9 @@
@@ -2238,12 +2579,13 @@ index 8edf44a..0a20967 100644
  	/*
  	 * Many userspace utilities consider an FSID of 0 invalid.
  	 * Always return at least 1 from get_anon_bdev.
+
 diff --git a/fs/susfs.c b/fs/susfs.c
 new file mode 100644
-index 0000000..336e2b1
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,1571 @@
+@@ -0,0 +1,2675 @@
++#include <linux/compiler.h>
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -2266,25 +2608,244 @@ index 0000000..336e2b1
 +#include <linux/workqueue.h>
 +#include <linux/fsnotify_backend.h>
 +#include <linux/jump_label.h>
++#include <linux/bitmap.h>
++#include <linux/limits.h>
++#include <linux/rcupdate.h>
++#include <linux/srcu.h>
++#include <linux/string.h>
++#include <linux/hash.h>
++#include <linux/vmalloc.h>
 +#include <linux/security.h>
 +#include <linux/susfs.h>
 +#include "fuse/fuse_i.h"
 +#include "mount.h"
 +
++/*
++ * SUSFS uses SRCU for these tables because readers may sleep while resolving
++ * paths.  The generic hash_for_each_possible_rcu() macro has no SRCU lockdep
++ * condition, so use the underlying hlist primitive with the right condition.
++ */
++#define hash_for_each_possible_srcu(name, obj, member, key, srcu) \
++	hlist_for_each_entry_rcu(obj, \
++		&name[hash_min(key, HASH_BITS(name))], member, \
++		srcu_read_lock_held(srcu))
++
++static inline int susfs_validate_pathname(const char *pathname, size_t size)
++{
++	if (!memchr(pathname, '\0', size))
++		return -ENAMETOOLONG;
++	if (!pathname[0])
++		return -EINVAL;
++	return 0;
++}
++
 +extern bool susfs_is_current_ksu_domain(void);
++extern u32 susfs_ksu_sid;
++extern u32 susfs_priv_app_sid;
++extern void susfs_set_batch_sid(void);
 +extern void setup_selinux(const char *domain, struct cred *cred);
 +extern struct cred *ksu_cred;
 +extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
 +extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
 +
++void susfs_init_selinux_sids(void)
++{
++	if (!READ_ONCE(susfs_ksu_sid) || !READ_ONCE(susfs_priv_app_sid))
++		susfs_set_batch_sid();
++}
++
++
 +#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
 +DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
 +#define SUSFS_LOGI(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
 +#define SUSFS_LOGE(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#define SUSFS_LOGI_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#define SUSFS_LOGE_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err_ratelimited("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
 +#else
-+#define SUSFS_LOGI(fmt, ...) 
-+#define SUSFS_LOGE(fmt, ...) 
++#define SUSFS_LOGI(fmt, ...)
++#define SUSFS_LOGE(fmt, ...)
 +#endif
++
++static DEFINE_MUTEX(susfs_mutex_lock_sus_type);
++static DEFINE_HASHTABLE(SUS_TYPE_HLIST, 10);
++
++struct st_susfs_sus_type_hlist {
++	struct hlist_node                       node;
++	u32                                     type_value;
++};
++
++int susfs_add_sus_type(const char *secctx, u32 type_value) {
++	struct st_susfs_sus_type_hlist *new_entry, *tmp_entry;
++	struct hlist_node *tmp_hlist_node;
++	int err = 0;
++
++	mutex_lock(&susfs_mutex_lock_sus_type);
++	hash_for_each_possible_safe(SUS_TYPE_HLIST, tmp_entry, tmp_hlist_node, node, type_value) {
++		if (tmp_entry->type_value != type_value)
++			continue;
++		SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
++			secctx, type_value);
++		err = -EINVAL;
++		goto unlock;
++	}
++
++	new_entry = kzalloc(sizeof(struct st_susfs_sus_type_hlist), GFP_KERNEL);
++	if (!new_entry) {
++		err = -ENOMEM;
++		goto unlock;
++	}
++
++	new_entry->type_value = type_value;
++	hash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);
++	SUSFS_LOGI_RL("secctx '%s', type '%u', has been added to SUS_TYPE_HLIST\n",
++					secctx, type_value);
++unlock:
++	mutex_unlock(&susfs_mutex_lock_sus_type);
++	return err;
++}
++
++bool susfs_is_sus_type_rcu(u32 type_value)
++{
++	struct st_susfs_sus_type_hlist *entry;
++	bool found = false;
++
++	rcu_read_lock();
++	hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
++		if (entry->type_value == type_value) {
++			found = true;
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return found;
++}
++
++static DEFINE_MUTEX(susfs_mutex_lock_sus_avd_allowed_hlist);
++static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 18);
++
++struct susfs_sus_av_rule {
++	struct hlist_node node;
++	u32 s_type;
++	u32 t_type;
++	u32 c_type;
++	u32 orig_avd_allowed;
++};
++
++static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u16 tclass)
++{
++	u32 h;
++
++	h = hash_32(ssid, 32);
++	h ^= rol32(hash_32(tsid, 32), 13);
++	h ^= rol32(hash_32((u32)tclass, 32), 19);
++
++	h += h << 13;
++	h ^= h >> 7;
++	h += h << 17;
++	h ^= h >> 5;
++
++	return h;
++}
++
++int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 orig_avd_allowed)
++{
++	struct susfs_sus_av_rule *entry, *tmp_entry;
++	struct hlist_node *tmp_hlist_node;
++	int err = 0;
++	u32 key;
++
++	mutex_lock(&susfs_mutex_lock_sus_avd_allowed_hlist);
++
++	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
++	if (!entry) {
++		err = -ENOMEM;
++		goto unlock;
++	}
++
++	key = susfs_av_rule_hash(s_type, t_type, c_type);
++	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
++		if (tmp_entry->s_type == s_type &&
++		    tmp_entry->t_type == t_type &&
++		    tmp_entry->c_type == c_type)
++		{
++			// Do not apply any new orig_avd_allowed for matched entry.
++			kfree(entry);
++			goto unlock;
++		}
++	}
++
++	entry->s_type = s_type;
++	entry->t_type = t_type;
++	entry->c_type = c_type;
++	entry->orig_avd_allowed = orig_avd_allowed;
++
++
++	hash_add_rcu(SUS_AVD_ALLOWED_HLIST, &entry->node, key);
++	SUSFS_LOGI_RL("av_rule '%u %u %u %u' has been added to SUS_AVD_ALLOWED_HLIST\n",
++				s_type, t_type, c_type, orig_avd_allowed);
++unlock:
++	mutex_unlock(&susfs_mutex_lock_sus_avd_allowed_hlist);
++	return err;
++}
++
++void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed)
++{
++	struct susfs_sus_av_rule *entry;
++	u32 key = susfs_av_rule_hash(s_type, t_type, c_type);
++
++	rcu_read_lock();
++	hash_for_each_possible_rcu(SUS_AVD_ALLOWED_HLIST, entry, node, key) {
++		if (entry->s_type == s_type &&
++		    entry->t_type == t_type &&
++		    entry->c_type == c_type) {
++			*avd_allowed = entry->orig_avd_allowed;
++			break;
++		}
++	}
++	rcu_read_unlock();
++}
++
++
++
++/*
++ * Temporarily switch to the KernelSU SELinux domain so app data directories
++ * can be stat'ed while resolving package names to app UIDs.
++ */
++static struct cred *susfs_switch_to_ksu_domain(void)
++{
++	struct cred *orig_cred = NULL;
++	struct cred *cred = NULL;
++
++	orig_cred = prepare_creds();
++	if (!orig_cred) {
++		SUSFS_LOGE("failed to prepare original creds!\n");
++		return NULL;
++	}
++
++	cred = prepare_creds();
++	if (!cred) {
++		SUSFS_LOGE("failed to prepare KSU creds!\n");
++		abort_creds(orig_cred);
++		return NULL;
++	}
++
++	setup_selinux("u:r:ksu:s0", cred);
++	commit_creds(cred);
++
++	if (!susfs_is_current_ksu_domain()) {
++		SUSFS_LOGE("domain is not ksu, restoring original creds\n");
++		commit_creds(orig_cred);
++		return NULL;
++	}
++
++	return orig_cred;
++}
++
++static void susfs_restore_creds(struct cred *orig_cred)
++{
++	if (orig_cred)
++		commit_creds(orig_cred);
++}
 +
 +/* sus_path */
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
@@ -2303,6 +2864,10 @@ index 0000000..336e2b1
 +		info.err = -EFAULT;
 +		goto out_copy_to_user;
 +	}
++	info.err = susfs_validate_pathname(info.target_pathname,
++					  sizeof(info.target_pathname));
++	if (info.err)
++		goto out_copy_to_user;
 +
 +	info.err = kern_path(info.target_pathname, LOOKUP_FOLLOW, &path);
 +	if (info.err) {
@@ -2326,7 +2891,7 @@ index 0000000..336e2b1
 +		}
 +		set_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_mapping->flags);
 +		set_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags);
-+		SUSFS_LOGI("flagged AS_FLAGS_SUS_PATH on pathname: '%s', fi->nodeid: %llu, fi->inode.i_ino: %lu, fi->inode.i_mapping->flags: 0x%lx\n", 
++		SUSFS_LOGI("flagged AS_FLAGS_SUS_PATH on pathname: '%s', fi->nodeid: %llu, fi->inode.i_ino: %lu, fi->inode.i_mapping->flags: 0x%lx\n",
 +					info.target_pathname, fi->nodeid, fi->inode.i_ino, fi->inode.i_mapping->flags);
 +		info.err = 0;
 +		goto out_path_put_path;
@@ -2354,9 +2919,10 @@ index 0000000..336e2b1
 +		goto out_copy_to_user;
 +	}
 +
-+	if (*info.target_pathname == '\0') {
-+		SUSFS_LOGE("target_pathname cannot be empty\n");
-+		info.err = -EINVAL;
++	info.err = susfs_validate_pathname(info.target_pathname,
++					  sizeof(info.target_pathname));
++	if (info.err) {
++		SUSFS_LOGE("invalid target_pathname (%d)\n", info.err);
 +		goto out_copy_to_user;
 +	}
 +
@@ -2388,7 +2954,8 @@ index 0000000..336e2b1
 +	const struct cred *saved = override_creds(ksu_cred);
 +	int srcu_idx = srcu_read_lock(&susfs_srcu_sus_path_loop);
 +
-+	list_for_each_entry_rcu(cursor, &LH_SUS_PATH_LOOP, list) {
++	list_for_each_entry_rcu(cursor, &LH_SUS_PATH_LOOP, list,
++				srcu_read_lock_held(&susfs_srcu_sus_path_loop)) {
 +		if (!kern_path(cursor->target_pathname, 0, &path))
 +		{
 +			inode = d_backing_inode(path.dentry);
@@ -2420,68 +2987,474 @@ index 0000000..336e2b1
 +	revert_creds(saved);
 +}
 +
-+static inline bool is_i_uid_not_allowed(uid_t i_uid) {
-+	return likely(current_uid().val != i_uid);
-+}
++bool susfs_is_uid_allowed_for_sus_path(uid_t uid);
 +
-+/* - Please note that path inside /sdcard will be still visible to MediaProvider module,
-+ *   since the uid of path like /sdcard/TWRP will be the uid of your MediaProvider module.
-+ */
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
-+bool susfs_is_inode_sus_path(struct mnt_idmap* idmap, struct inode *inode)
-+#else
-+bool susfs_is_inode_sus_path(struct inode *inode)
-+#endif
++__attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode)
 +{
 +	struct fuse_inode *fi = NULL;
-+	if (!susfs_is_current_proc_umounted_app()) {
++	uid_t uid = current_uid().val % 100000;
++
++
++	if (uid < 10000) {
 +		return false;
 +	}
++
 +	if (!inode->i_mapping) {
 +		SUSFS_LOGE("inode->i_mapping is NULL\n");
 +		return false;
 +	}
++
 +	if (inode->i_sb->s_magic == FUSE_SUPER_MAGIC) {
 +		fi = get_fuse_inode(inode);
 +		if (!fi || !fi->inode.i_mapping) {
 +			SUSFS_LOGE("fi || fi->inode.i_mapping is NULL\n");
 +			return false;
 +		}
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
++
 +		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_mapping->flags) &&
-+			is_i_uid_not_allowed(i_uid_into_vfsuid(idmap, &fi->inode).val)))
-+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
-+		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_mapping->flags) &&
-+			is_i_uid_not_allowed(i_uid_into_mnt(i_user_ns(&fi->inode), &fi->inode).val)))
-+#else
-+		if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &fi->inode.i_mapping->flags) &&
-+			is_i_uid_not_allowed(fi->inode.i_uid.val)))
-+#endif
++			likely(!susfs_is_uid_allowed_for_sus_path(uid))))
 +		{
-+			SUSFS_LOGI("hiding path with ino '%lu'\n", inode->i_ino);
++			//SUSFS_LOGI("hiding path with ino '%lu'\n", inode->i_ino);
 +			return true;
 +		}
 +		return false;
 +	}
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
++
 +	if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags) &&
-+		is_i_uid_not_allowed(i_uid_into_vfsuid(idmap, inode).val)))
-+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
-+	if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags) &&
-+		is_i_uid_not_allowed(i_uid_into_mnt(i_user_ns(inode), inode).val)))
-+#else
-+	if (unlikely(test_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags) &&
-+		is_i_uid_not_allowed(inode->i_uid.val)))
-+#endif
++		likely(!susfs_is_uid_allowed_for_sus_path(uid))))
 +	{
-+		SUSFS_LOGI("hiding path with ino '%lu'\n", inode->i_ino);
++		//SUSFS_LOGI("hiding path with ino '%lu'\n", inode->i_ino);
 +		return true;
 +	}
++
 +	return false;
 +}
 +
-+int susfs_get_data_path(struct path *path) {
-+	return kern_path("/data", LOOKUP_FOLLOW, path);
++/*****************************************/
++/* sus_path uid filter (bitmap)          */
++/*****************************************/
++/* The uids of the apps that are denied to see the added sus paths.
++ * Other uids within the app uid range (10000 - 19999) are still able
++ * to see all added sus paths.
++ * Effective only on process with uid >= 10000 
++ */
++struct susfs_sus_path_uid_filter_bitmap {
++	struct rcu_head                 rcu;
++	unsigned long                   bits[SUSFS_UID_FILTER_BITMAP_LEN];
++};
++
++static struct susfs_sus_path_uid_filter_bitmap __rcu *sus_path_uid_filter_bitmap;
++static DEFINE_MUTEX(susfs_mutex_lock_sus_path_uid_filter);
++/*
++ * The app package names of the apps that are currently allowed to see
++ * the added sus paths. They are stored so that the uids of the apps can
++ * be resolved again whenever the apps are installed or uninstalled,
++ * because the uid of an app changes when the app is reinstalled.
++ * Protected by susfs_mutex_lock_sus_path_uid_filter.
++ */
++static char *susfs_sus_path_app_strings = NULL;
++/* Ensures that there is only one resolving thread running at the same time */
++static atomic_t susfs_sus_path_app_strings_running = ATOMIC_INIT(0);
++
++/*
++ * Checks whether the given string is a valid app package name.
++ * Returns true if it is a valid app package name.
++ */
++static bool susfs_is_valid_sus_path_app_name(const char *app_name) {
++	const char *p = app_name;
++	size_t len = strlen(app_name);
++
++	if (len == 0 || len > 255)
++		return false;
++
++	/* reject the relative paths to prevent any path traversal */
++	if (!strcmp(app_name, ".") || !strcmp(app_name, ".."))
++		return false;
++
++	for (; *p != '\0'; p++) {
++		if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
++			(*p >= '0' && *p <= '9') || *p == '.' || *p == '_')
++			continue;
++		return false;
++	}
++
++	return true;
++}
++
++/*
++ * Resolves the uid of the given app package name from /data/system/packages.list.
++ * Returns 0 on success, a negative errno on failure.
++ */
++static int susfs_resolve_sus_path_app_uid(const char *app_name, uid_t *uid) {
++	struct file *fp;
++	char *buf = NULL;
++	char *line, *tmp, *p;
++	char *pkg_name, *uid_str;
++	loff_t pos = 0;
++	size_t size;
++	unsigned long val;
++	int ret = -ENOENT;
++
++	if (!app_name || !*app_name || !uid)
++		return -EINVAL;
++
++	if (!susfs_is_valid_sus_path_app_name(app_name))
++		return -EINVAL;
++
++	fp = filp_open("/data/system/packages.list", O_RDONLY | O_NOATIME, 0);
++	if (IS_ERR(fp)) {
++		ret = PTR_ERR(fp);
++		SUSFS_LOGE("failed to open /data/system/packages.list: %d\n", ret);
++		return ret;
++	}
++
++	size = i_size_read(file_inode(fp));
++	if (size <= 0 || size > (4 * 1024 * 1024)) {
++		filp_close(fp, NULL);
++		return -EFBIG;
++	}
++
++	buf = vmalloc(size + 1);
++	if (!buf) {
++		filp_close(fp, NULL);
++		return -ENOMEM;
++	}
++	buf[size] = '\0';
++
++	ret = kernel_read(fp, buf, size, &pos);
++	filp_close(fp, NULL);
++	if (ret != (int)size) {
++		vfree(buf);
++		return -EIO;
++	}
++
++	line = buf;
++	while (line && *line) {
++		p = strchr(line, '\n');
++		if (p) {
++			*p = '\0';
++			tmp = p + 1;
++		} else {
++			tmp = NULL;
++		}
++
++		/* skip empty lines */
++		if (*line == '\0' || *line == '\r') {
++			line = tmp;
++			continue;
++		}
++
++		/* packages.list format: <package> <uid> <gid> ... */
++		pkg_name = strsep(&line, " \t");
++		if (!pkg_name || *pkg_name == '\0') {
++			line = tmp;
++			continue;
++		}
++
++		uid_str = strsep(&line, " \t");
++		if (!uid_str || *uid_str == '\0') {
++			line = tmp;
++			continue;
++		}
++
++		if (!strcmp(pkg_name, app_name)) {
++			if (kstrtoul(uid_str, 10, &val)) {
++				vfree(buf);
++				return -EINVAL;
++			}
++
++			*uid = (uid_t)val % 100000;
++
++			vfree(buf);
++
++			if (*uid < SUSFS_UID_FILTER_MIN_UID ||
++				*uid > SUSFS_UID_FILTER_MAX_UID)
++				return -EINVAL;
++
++			return 0;
++		}
++
++		line = tmp;
++	}
++
++	vfree(buf);
++	return -ENOENT;
++}
++
++/*
++ * Parses the comma separated list of the app package names, resolves the uid
++ * of every app and maps the uids into the given bitmap.
++ *
++ * The spaces before and after the commas are ignored.
++ * The given string is modified while it is being parsed.
++ * If 'skip_failed' is true, the apps whose data path cannot be found are
++ * skipped (they are uninstalled already), otherwise an error is returned.
++ * Returns 0 on success, a negative errno on failure.
++ */
++static int susfs_parse_sus_path_app_names(char *app_str, unsigned long *bits, bool skip_failed) {
++	char *token = NULL;
++	char *saveptr = app_str;
++	uid_t uid = 0;
++	int ret;
++
++	while ((token = strsep(&saveptr, ",")) != NULL) {
++		token = strim(token);
++		if (*token == '\0') {
++			/* tolerate the empty items, e.g., "com.foo,,com.bar" */
++			continue;
++		}
++
++		if (!susfs_is_valid_sus_path_app_name(token)) {
++			SUSFS_LOGE("invalid app name '%s'\n", token);
++			return -EINVAL;
++		}
++
++		ret = susfs_resolve_sus_path_app_uid(token, &uid);
++		if (ret) {
++			if (skip_failed)
++				continue;
++			return ret;
++		}
++
++		if (uid < SUSFS_UID_FILTER_MIN_UID || uid > SUSFS_UID_FILTER_MAX_UID) {
++			SUSFS_LOGE("the uid %u of the app '%s' is out of the allowed range [%d, %d]\n",
++						uid, token, SUSFS_UID_FILTER_MIN_UID,
++						SUSFS_UID_FILTER_MAX_UID);
++			if (!skip_failed)
++				return -EINVAL;
++			continue;
++		}
++
++		set_bit(uid - SUSFS_UID_FILTER_MIN_UID, bits);
++		SUSFS_LOGI("app_name '%s', uid '%u' is now added to sus_path_uid_filter_bitmap\n", token, uid);
++	}
++
++	return 0;
++}
++
++void susfs_set_sus_path_uid_filter(void __user **user_info) {
++	struct st_susfs_sus_path_uid_filter *info = NULL;
++	struct susfs_sus_path_uid_filter_bitmap *new_bitmap = NULL;
++	struct susfs_sus_path_uid_filter_bitmap *old_bitmap = NULL;
++	char *new_app_strings = NULL;
++	struct cred *orig_cred = NULL;
++	size_t app_str_len = 0;
++	int err = 0;
++	static bool is_uid_filter_set_before = false;
++
++	info = kvmalloc(sizeof(*info), GFP_KERNEL | __GFP_ZERO);
++	if (!info) {
++		err = -ENOMEM;
++		goto out_copy_to_user;
++	}
++
++	if (copy_from_user(info, (struct st_susfs_sus_path_uid_filter __user*)*user_info, sizeof(*info))) {
++		err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	/* the app names string must be null terminated within the buffer */
++	if (!memchr(info->app_strings, '\0', sizeof(info->app_strings))) {
++		SUSFS_LOGE("the app names string is not null terminated\n");
++		err = -EINVAL;
++		goto out_copy_to_user;
++	}
++
++	if (*info->app_strings == '\0') {
++		SUSFS_LOGE("the app names string cannot be empty\n");
++		err = -EINVAL;
++		goto out_copy_to_user;
++	}
++
++	app_str_len = strlen(info->app_strings);
++
++	/*
++	* The app names are stored as they are, so that the uids of the apps can
++	* be resolved again later on, when the apps are installed or uninstalled.
++	*/
++	new_app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
++	if (!new_app_strings) {
++		err = -ENOMEM;
++		goto out_copy_to_user;
++	}
++	memcpy(new_app_strings, info->app_strings, app_str_len + 1);
++
++	new_bitmap = (struct susfs_sus_path_uid_filter_bitmap *)kzalloc(sizeof(*new_bitmap), GFP_KERNEL);
++	if (!new_bitmap) {
++		err = -ENOMEM;
++		goto out_free_new_app_strings;
++	}
++
++	/*
++	* The data paths of the apps cannot be accessed with the selinux
++	* restrictions of the calling process, hence the selinux domain is
++	* switched to the KernelSU one before the uids are resolved.
++	*/
++	orig_cred = susfs_switch_to_ksu_domain();
++	if (!orig_cred) {
++		err = -EINVAL;
++		goto out_free_new_bitmap;
++	}
++
++	if (is_uid_filter_set_before)
++		SUSFS_LOGI("renewing the sus path uid filter\n");
++	err = susfs_parse_sus_path_app_names(info->app_strings, new_bitmap->bits, true);
++
++	susfs_restore_creds(orig_cred);
++	orig_cred = NULL;
++
++	if (err)
++		goto out_free_new_bitmap;
++
++	/*
++	* Publish the new bitmap and drop the old one.
++	* The mutex serializes the writers, while the readers are protected
++	* by RCU, hence the readers always see a consistent bitmap and they
++	* never access a freed bitmap.
++	*/
++	mutex_lock(&susfs_mutex_lock_sus_path_uid_filter);
++	old_bitmap = rcu_dereference_protected(sus_path_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_sus_path_uid_filter));
++	rcu_assign_pointer(sus_path_uid_filter_bitmap, new_bitmap);
++	new_bitmap = NULL;
++	kvfree(susfs_sus_path_app_strings);
++	susfs_sus_path_app_strings = new_app_strings;
++	new_app_strings = NULL;
++	if (!is_uid_filter_set_before)
++		is_uid_filter_set_before = true;
++	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
++	synchronize_rcu();
++	kfree_rcu(old_bitmap, rcu);
++
++	SUSFS_LOGI("the sus path uid filter is set\n");
++	err = 0;
++
++out_free_new_bitmap:
++	if (new_bitmap)
++		kfree(new_bitmap);
++out_free_new_app_strings:
++	if (new_app_strings)
++		kvfree(new_app_strings);
++out_copy_to_user:
++	if (copy_to_user(&((struct st_susfs_sus_path_uid_filter __user*)*user_info)->err, &err, sizeof(err))) {
++		err = -EFAULT;
++	}
++	SUSFS_LOGI("CMD_SUSFS_SET_SUS_PATH_UID_FILTER -> ret: %d\n", err);
++	if (info)
++		kvfree(info);
++}
++
++/*
++ * The thread that resolves the uids of the stored app package names again,
++ * so that the filter stays up to date when the apps are installed or
++ * uninstalled, because the uid of an app changes when it is reinstalled.
++ */
++static int susfs_sus_path_app_strings_worker(void *data) {
++	struct susfs_sus_path_uid_filter_bitmap *new_bitmap = NULL;
++	struct susfs_sus_path_uid_filter_bitmap *old_bitmap = NULL;
++	struct cred *orig_cred = NULL;
++	char *app_strings = NULL;
++	size_t app_str_len = 0;
++	int ret = 0;
++
++	/*
++	* The data paths of the apps cannot be accessed with the selinux
++	* restrictions of the default domain of the thread, hence the selinux
++	* domain is switched to the KernelSU one.
++	*/
++	orig_cred = susfs_switch_to_ksu_domain();
++	if (!orig_cred)
++		goto out;
++
++	/* take a snapshot of the stored app package names */
++	mutex_lock(&susfs_mutex_lock_sus_path_uid_filter);
++	if (susfs_sus_path_app_strings) {
++		app_str_len = strlen(susfs_sus_path_app_strings);
++		app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
++		if (app_strings)
++			memcpy(app_strings, susfs_sus_path_app_strings, app_str_len + 1);
++	}
++	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
++
++	if (!app_strings)
++		goto out_restore_creds;
++
++	new_bitmap = (struct susfs_sus_path_uid_filter_bitmap *)kzalloc(sizeof(*new_bitmap), GFP_KERNEL);
++	if (!new_bitmap)
++		goto out_restore_creds;
++
++	/* the apps that are uninstalled already are skipped */
++	ret = susfs_parse_sus_path_app_names(app_strings, new_bitmap->bits, true);
++	if (ret)
++		goto out_restore_creds;
++
++	/*
++	* The old bitmap is zeroed and the newly resolved uids are mapped into
++	* the new one, which is then published to the readers.
++	*/
++	mutex_lock(&susfs_mutex_lock_sus_path_uid_filter);
++	old_bitmap = rcu_dereference_protected(sus_path_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_sus_path_uid_filter));
++	rcu_assign_pointer(sus_path_uid_filter_bitmap, new_bitmap);
++	new_bitmap = NULL;
++	mutex_unlock(&susfs_mutex_lock_sus_path_uid_filter);
++	synchronize_rcu();
++	kfree_rcu(old_bitmap, rcu);
++
++	SUSFS_LOGI("the uids of the sus path uid filter are resolved again\n");
++
++out_restore_creds:
++	susfs_restore_creds(orig_cred);
++	orig_cred = NULL;
++out:
++	if (new_bitmap)
++		kfree(new_bitmap);
++	if (app_strings)
++		kvfree(app_strings);
++	atomic_set(&susfs_sus_path_app_strings_running, 0);
++
++	return ret;
++}
++
++/*
++ * Resolves the uids of the stored app package names again in a new thread,
++ * because the resolving of the uids requires the KernelSU selinux domain,
++ * which must not be applied to the calling process.
++ */
++void susfs_parse_sus_path_app_strings(void) {
++	/* do not spawn a new thread if there is already one running */
++	if (atomic_cmpxchg(&susfs_sus_path_app_strings_running, 0, 1))
++		return;
++
++	if (IS_ERR(kthread_run(susfs_sus_path_app_strings_worker, NULL, "susfs_spuid_appstr"))) {
++		atomic_set(&susfs_sus_path_app_strings_running, 0);
++		SUSFS_LOGE("failed to create the thread susfs_sus_path_app_strings\n");
++	}
++}
++
++/*
++ * Lockless lookup for the sus_path hiding path.
++ * Returns true if the uid is denied to see the added sus paths by the sus path uid filter.
++ */
++bool susfs_is_uid_allowed_for_sus_path(uid_t uid) {
++	struct susfs_sus_path_uid_filter_bitmap *bitmap;
++
++	if (uid >= 90000)
++		return true;
++
++	if (uid < SUSFS_UID_FILTER_MIN_UID ||
++		uid > SUSFS_UID_FILTER_MAX_UID)
++		return false;
++
++	rcu_read_lock();
++	bitmap = rcu_dereference(sus_path_uid_filter_bitmap);
++	if (likely(bitmap)) {
++		if (test_bit(uid - SUSFS_UID_FILTER_MIN_UID, bitmap->bits)) {
++			rcu_read_unlock();
++			return true;
++		}
++	}
++
++	rcu_read_unlock();
++	return false;
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +
@@ -2498,7 +3471,7 @@ index 0000000..336e2b1
 +		info.err = -EFAULT;
 +		goto out_copy_to_user;
 +	}
-+	
++
 +	if (info.enabled) {
 +		static_branch_enable(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled);
 +	} else {
@@ -2557,6 +3530,10 @@ index 0000000..336e2b1
 +		new_entry->target_dev = fi->inode.i_sb->s_dev;
 +		new_entry->spoofed_mnt_id = susfs_get_non_sus_mnt_id_from_mnt(real_mount(path.mnt));
 +		no_sus_vfsmnt = susfs_get_non_sus_vfsmnt_from_vfsmnt(path.mnt);
++		if (unlikely(!no_sus_vfsmnt)) {
++			err = -ENOENT;
++			goto out_path_put_path;
++		}
 +		err = statfs_by_dentry_wrapper(no_sus_vfsmnt->mnt_root, &new_entry->spoofed_kstatfs);
 +		if (!err)
 +			new_entry->spoofed_kstatfs.f_flags = calculate_f_flags_wrapper(no_sus_vfsmnt);
@@ -2578,6 +3555,10 @@ index 0000000..336e2b1
 +	new_entry->target_dev = inode->i_sb->s_dev;
 +	new_entry->spoofed_mnt_id = susfs_get_non_sus_mnt_id_from_mnt(real_mount(path.mnt));
 +	no_sus_vfsmnt = susfs_get_non_sus_vfsmnt_from_vfsmnt(path.mnt);
++	if (unlikely(!no_sus_vfsmnt)) {
++		err = -ENOENT;
++		goto out_path_put_path;
++	}
 +	err = statfs_by_dentry_wrapper(no_sus_vfsmnt->mnt_root, &new_entry->spoofed_kstatfs);
 +	if (!err)
 +		new_entry->spoofed_kstatfs.f_flags = calculate_f_flags_wrapper(no_sus_vfsmnt);
@@ -2605,10 +3586,10 @@ index 0000000..336e2b1
 +		goto out_copy_to_user;
 +	}
 +
-+	if (*info.target_pathname == '\0') {
-+		info.err = -EINVAL;
++	info.err = susfs_validate_pathname(info.target_pathname,
++					  sizeof(info.target_pathname));
++	if (info.err)
 +		goto out_copy_to_user;
-+	}
 +
 +	new_entry = kzalloc(sizeof(struct st_susfs_sus_kstat_hlist), GFP_KERNEL);
 +	if (!new_entry) {
@@ -2719,6 +3700,10 @@ index 0000000..336e2b1
 +		info.err = -EFAULT;
 +		goto out_copy_to_user;
 +	}
++	info.err = susfs_validate_pathname(info.target_pathname,
++					  sizeof(info.target_pathname));
++	if (info.err)
++		goto out_copy_to_user;
 +
 +	new_entry = kzalloc(sizeof(struct st_susfs_sus_kstat_hlist), GFP_KERNEL);
 +	if (!new_entry) {
@@ -2872,7 +3857,7 @@ index 0000000..336e2b1
 +		is_fuse = true;
 +		goto out_spoof_kstat;
 +	}
-+	
++
 +	if (!inode->i_mapping) {
 +		SUSFS_LOGE("inode->i_mapping is NULL\n");
 +		return;
@@ -2967,8 +3952,10 @@ index 0000000..336e2b1
 +		goto out_copy_to_user;
 +	}
 +
-+	if (*info.release == '\0' || *info.version == '\0') {
-+		info.err = -EFAULT;
++	if (!memchr(info.release, '\0', sizeof(info.release)) ||
++	    !memchr(info.version, '\0', sizeof(info.version)) ||
++	    !info.release[0] || !info.version[0]) {
++		info.err = -EINVAL;
 +		goto out_copy_to_user;
 +	}
 +
@@ -3060,7 +4047,9 @@ index 0000000..336e2b1
 +		goto out_copy_to_user;
 +	}
 +
-+	if (*info->fake_cmdline_or_bootconfig == '\0') {
++	if (!memchr(info->fake_cmdline_or_bootconfig, '\0',
++		    sizeof(info->fake_cmdline_or_bootconfig)) ||
++	    !info->fake_cmdline_or_bootconfig[0]) {
 +		info->err = -EINVAL;
 +		goto out_copy_to_user;
 +	}
@@ -3116,80 +4105,104 @@ index 0000000..336e2b1
 +#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +static DEFINE_MUTEX(susfs_mutex_lock_open_redirect);
 +static DEFINE_HASHTABLE(OPEN_REDIRECT_HLIST, 14);
-+DEFINE_SRCU(susfs_srcu_open_redirect);
++static unsigned long susfs_open_redirect_atomic_uid_scheme_mask;
 +
++bool susfs_open_redirect_should_bypass_atomic_open(void)
++{
++	unsigned long mask = READ_ONCE(susfs_open_redirect_atomic_uid_scheme_mask);
++	uid_t uid = current_uid().val;
++	bool is_ksu = false;
++	bool checked_ksu = false;
++
++	if (!mask)
++		return false;
++	if ((mask & (1UL << UID_NON_APP_PROC)) && uid % 100000 < 10000)
++		return true;
++	if (mask & (1UL << UID_ROOT_PROC_EXCEPT_SU_PROC)) {
++		is_ksu = susfs_is_current_ksu_domain();
++		checked_ksu = true;
++		if (!uid && !is_ksu)
++			return true;
++	}
++	if (mask & (1UL << UID_NON_SU_PROC)) {
++		if (!checked_ksu)
++			is_ksu = susfs_is_current_ksu_domain();
++		if (!is_ksu)
++			return true;
++	}
++	if ((mask & (1UL << UID_UMOUNTED_APP_PROC)) &&
++	    susfs_is_current_proc_umounted_app())
++		return true;
++	if ((mask & (1UL << UID_UMOUNTED_PROC)) &&
++	    susfs_is_current_proc_umounted())
++		return true;
++	return false;
++}
++
++DEFINE_SRCU(susfs_srcu_open_redirect);
 +void susfs_add_open_redirect(void __user **user_info) {
 +	struct st_susfs_open_redirect info = {0};
 +	struct st_susfs_open_redirect_hlist *new_entry_target, *new_entry_redirected, *tmp_entry_target, *tmp_entry_redirected;
 +	struct hlist_node *tmp_hlist_node;
++	struct st_susfs_open_redirect_hlist *mask_entry;
++	int mask_bucket;
 +	struct path target_path, redirected_path;
 +	struct inode *target_inode, *redirected_inode;
 +	bool is_first_dup_found = false;
 +	bool is_second_dup_found = false;
-+
 +	if (copy_from_user(&info, (struct st_susfs_open_redirect __user*)*user_info, sizeof(info))) {
 +		info.err = -EFAULT;
 +		goto out_copy_to_user;
 +	}
-+
-+        if (*info.target_pathname == '\0') {
-+                info.err = -EINVAL;
-+		SUSFS_LOGE("empty target_pathname\n");
-+                goto out_copy_to_user;
-+        }
-+
++	info.err = susfs_validate_pathname(info.target_pathname, sizeof(info.target_pathname));
++	if (!info.err)
++		info.err = susfs_validate_pathname(info.redirected_pathname, sizeof(info.redirected_pathname));
++	if (info.err)
++		goto out_copy_to_user;
 +	if (info.uid_scheme < UID_NON_APP_PROC || info.uid_scheme > UID_UMOUNTED_PROC) {
 +		info.err = -EINVAL;
 +		SUSFS_LOGE("invalid uid scheme: %d\n", info.uid_scheme);
-+                goto out_copy_to_user;
++		goto out_copy_to_user;
 +	}
-+
 +	info.err = kern_path(info.redirected_pathname, 0, &redirected_path);
 +	if (info.err) {
 +		SUSFS_LOGE("failed opening redirected file '%s'\n", info.redirected_pathname);
 +		goto out_copy_to_user;
 +	}
-+
 +	info.err = kern_path(info.target_pathname, 0, &target_path);
 +	if (info.err) {
 +		SUSFS_LOGE("failed opening target file '%s'\n", info.target_pathname);
 +		goto out_path_put_redirected_path;
 +	}
-+
 +	redirected_inode = d_backing_inode(redirected_path.dentry);
 +	if (!redirected_inode || !redirected_inode->i_mapping) {
 +		SUSFS_LOGE("redirected_inode || redirected_inode->i_mapping is NULL\n");
 +		info.err = -ENOENT;
 +		goto out_path_put_target_path;
 +	}
-+
 +	target_inode = d_backing_inode(target_path.dentry);
 +	if (!target_inode || !target_inode->i_mapping) {
 +		SUSFS_LOGE("target_inode || target_inode->i_mapping is NULL\n");
 +		info.err = -ENOENT;
 +		goto out_path_put_target_path;
 +	}
-+
 +	if (redirected_inode->i_sb->s_magic == FUSE_SUPER_MAGIC ||
 +	    target_inode->i_sb->s_magic == FUSE_SUPER_MAGIC) {
 +		SUSFS_LOGE("FUSE fs is not supported for open_redirect feature\n");
 +		info.err = -EINVAL;
 +		goto out_path_put_target_path;
 +	}
-+
 +	new_entry_target = kzalloc(sizeof(struct st_susfs_open_redirect_hlist), GFP_KERNEL);
 +	if (!new_entry_target) {
 +		info.err = -ENOMEM;
 +		goto out_path_put_target_path;
 +	}
-+
 +	new_entry_redirected = kzalloc(sizeof(struct st_susfs_open_redirect_hlist), GFP_KERNEL);
 +	if (!new_entry_redirected) {
 +		info.err = -ENOMEM;
 +		kfree(new_entry_target);
 +		goto out_path_put_target_path;
 +	}
-+
 +	new_entry_target->target_ino = target_inode->i_ino;
 +	new_entry_target->target_dev = target_inode->i_sb->s_dev;
 +	new_entry_target->redirected_ino = redirected_inode->i_ino;
@@ -3199,7 +4212,6 @@ index 0000000..336e2b1
 +	new_entry_target->spoofed_mnt_id = real_mount(target_path.mnt)->mnt_id;
 +	(void)vfs_statfs(&target_path, &new_entry_target->spoofed_kstatfs);
 +	memcpy(&new_entry_target->info, &info, sizeof(info));
-+
 +	new_entry_redirected->target_ino = redirected_inode->i_ino;
 +	new_entry_redirected->target_dev = redirected_inode->i_sb->s_dev;
 +	new_entry_redirected->redirected_ino = target_inode->i_ino;
@@ -3210,8 +4222,6 @@ index 0000000..336e2b1
 +	memcpy(&new_entry_redirected->spoofed_kstatfs, &new_entry_target->spoofed_kstatfs, sizeof(struct kstatfs));
 +	strscpy(new_entry_redirected->info.target_pathname, info.redirected_pathname, SUSFS_MAX_LEN_PATHNAME - 1);
 +	strscpy(new_entry_redirected->info.redirected_pathname, info.target_pathname, SUSFS_MAX_LEN_PATHNAME - 1);
-+
-+	// check for existing entries, delete it first if so
 +	mutex_lock(&susfs_mutex_lock_open_redirect);
 +	hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_target, tmp_hlist_node, node, target_inode->i_ino) {
 +		if (!strcmp(tmp_entry_target->info.target_pathname, info.target_pathname)) {
@@ -3228,7 +4238,6 @@ index 0000000..336e2b1
 +			break;
 +		}
 +	}
-+
 +	if (is_first_dup_found) {
 +		hash_for_each_possible_safe(OPEN_REDIRECT_HLIST, tmp_entry_redirected, tmp_hlist_node, node, redirected_inode->i_ino) {
 +			if (!strcmp(tmp_entry_redirected->info.target_pathname, info.redirected_pathname)) {
@@ -3237,55 +4246,51 @@ index 0000000..336e2b1
 +				break;
 +			}
 +		}
-+		SUSFS_LOGI("target_pathname: '%s', redirected_pathname: '%s', target_i_ino: '%lu', redirected_i_ino: '%lu', target_s_dev: '%lu', redirected_s_dev: '%lu', uid_scheme: '%d', reversed_lookup_only: %d, spoofed_mnt_id: %d, is successfully added to OPEN_REDIRECT_HLIST\n",
-+			new_entry_target->info.target_pathname, new_entry_target->info.redirected_pathname, new_entry_target->target_ino, new_entry_target->redirected_ino, new_entry_target->target_dev, new_entry_target->redirected_dev, new_entry_target->info.uid_scheme, new_entry_target->reversed_lookup_only, new_entry_target->spoofed_mnt_id);
-+		SUSFS_LOGI("target_pathname: '%s', redirected_pathname: '%s', target_i_ino: '%lu', redirected_i_ino: '%lu', target_s_dev: '%lu', redirected_s_dev: '%lu', uid_scheme: '%d', reversed_lookup_only: %d, spoofed_mnt_id: %d, is successfully added to OPEN_REDIRECT_HLIST\n",
-+			new_entry_redirected->info.target_pathname, new_entry_redirected->info.redirected_pathname, new_entry_redirected->target_ino, new_entry_redirected->redirected_ino, new_entry_redirected->target_dev, new_entry_redirected->redirected_dev, new_entry_redirected->info.uid_scheme, new_entry_redirected->reversed_lookup_only, new_entry_redirected->spoofed_mnt_id);
-+		hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_target->node, new_entry_target->target_ino);
-+		hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_redirected->node, new_entry_redirected->target_ino);
-+		// we need to mark both target and redirected path inode just for spoofing readlink as well
-+		set_bit(AS_FLAGS_OPEN_REDIRECT, &redirected_inode->i_mapping->flags);
-+		set_bit(AS_FLAGS_OPEN_REDIRECT, &target_inode->i_mapping->flags);
-+		mutex_unlock(&susfs_mutex_lock_open_redirect);
++	}
++	WRITE_ONCE(susfs_open_redirect_atomic_uid_scheme_mask,
++		   READ_ONCE(susfs_open_redirect_atomic_uid_scheme_mask) |
++		   (1UL << info.uid_scheme));
++	hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_target->node, new_entry_target->target_ino);
++	hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_redirected->node, new_entry_redirected->target_ino);
++	{
++		unsigned long active_atomic_uid_scheme_mask = 0;
++
++		hash_for_each(OPEN_REDIRECT_HLIST, mask_bucket, mask_entry, node) {
++			if (!mask_entry->reversed_lookup_only)
++				active_atomic_uid_scheme_mask |=
++					1UL << mask_entry->info.uid_scheme;
++		}
++		WRITE_ONCE(susfs_open_redirect_atomic_uid_scheme_mask,
++			   active_atomic_uid_scheme_mask);
++	}
++	set_bit(AS_FLAGS_OPEN_REDIRECT, &redirected_inode->i_mapping->flags);
++	set_bit(AS_FLAGS_OPEN_REDIRECT, &target_inode->i_mapping->flags);
++	mutex_unlock(&susfs_mutex_lock_open_redirect);
++	if (is_first_dup_found) {
 +		synchronize_srcu(&susfs_srcu_open_redirect);
 +		if (is_second_dup_found)
 +			kfree(tmp_entry_redirected);
 +		kfree(tmp_entry_target);
-+		info.err = 0;
-+		goto out_path_put_target_path;
 +	}
-+
-+	SUSFS_LOGI("target_pathname: '%s', redirected_pathname: '%s', target_i_ino: '%lu', redirected_i_ino: '%lu', target_s_dev: '%lu', redirected_s_dev: '%lu', uid_scheme: '%d', reversed_lookup_only: %d, spoofed_mnt_id: %d, is successfully added to OPEN_REDIRECT_HLIST\n",
-+			new_entry_target->info.target_pathname, new_entry_target->info.redirected_pathname, new_entry_target->target_ino, new_entry_target->redirected_ino, new_entry_target->target_dev, new_entry_target->redirected_dev, new_entry_target->info.uid_scheme, new_entry_target->reversed_lookup_only, new_entry_target->spoofed_mnt_id);
-+	SUSFS_LOGI("target_pathname: '%s', redirected_pathname: '%s', target_i_ino: '%lu', redirected_i_ino: '%lu', target_s_dev: '%lu', redirected_s_dev: '%lu', uid_scheme: '%d', reversed_lookup_only: %d, spoofed_mnt_id: %d, is successfully added to OPEN_REDIRECT_HLIST\n",
-+			new_entry_redirected->info.target_pathname, new_entry_redirected->info.redirected_pathname, new_entry_redirected->target_ino, new_entry_redirected->redirected_ino, new_entry_redirected->target_dev, new_entry_redirected->redirected_dev, new_entry_redirected->info.uid_scheme, new_entry_redirected->reversed_lookup_only, new_entry_redirected->spoofed_mnt_id);
-+	hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_target->node, new_entry_target->target_ino);
-+	hash_add_rcu(OPEN_REDIRECT_HLIST, &new_entry_redirected->node, new_entry_redirected->target_ino);
-+	// we need to mark both target and redirected path inode just for spoofing readlink as well
-+	set_bit(AS_FLAGS_OPEN_REDIRECT, &redirected_inode->i_mapping->flags);
-+	set_bit(AS_FLAGS_OPEN_REDIRECT, &target_inode->i_mapping->flags);
-+	mutex_unlock(&susfs_mutex_lock_open_redirect);
 +	info.err = 0;
-+
 +out_path_put_target_path:
 +	path_put(&target_path);
 +out_path_put_redirected_path:
 +	path_put(&redirected_path);
 +out_copy_to_user:
-+	if (copy_to_user(&((struct st_susfs_open_redirect __user*)*user_info)->err, &info.err, sizeof(info.err))) {
++	if (copy_to_user(&((struct st_susfs_open_redirect __user*)*user_info)->err, &info.err, sizeof(info.err)))
 +		info.err = -EFAULT;
-+	}
 +	SUSFS_LOGI("CMD_SUSFS_ADD_OPEN_REDIRECT -> ret: %d\n", info.err);
 +}
-+
 +struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
 +	struct st_susfs_open_redirect_hlist *entry = NULL;
 +	struct filename *new_filename = NULL;
 +	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
 +
-+	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
++	hash_for_each_possible_srcu(OPEN_REDIRECT_HLIST, entry, node,
++				    inode->i_ino, &susfs_srcu_open_redirect) {
 +		if (!entry->reversed_lookup_only &&
-+			entry->target_dev == inode->i_sb->s_dev)
++		    entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			switch(entry->info.uid_scheme) {
 +				case UID_NON_APP_PROC:
@@ -3325,26 +4330,32 @@ index 0000000..336e2b1
 +
 +int susfs_open_redirect_spoof_vfs_readlink(struct inode *inode, char __user *buffer, int buflen) {
 +	struct st_susfs_open_redirect_hlist *entry = NULL;
++	size_t len;
 +	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
 +
-+	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
++	if (buflen < 0) {
++		srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
++		return -EINVAL;
++	}
++
++	hash_for_each_possible_srcu(OPEN_REDIRECT_HLIST, entry, node,
++				    inode->i_ino, &susfs_srcu_open_redirect) {
 +		if (entry->reversed_lookup_only &&
-+			entry->target_dev == inode->i_sb->s_dev)
++		    entry->target_dev == inode->i_sb->s_dev)
 +		{
++			len = strnlen(entry->info.redirected_pathname,
++				      sizeof(entry->info.redirected_pathname));
++			/* Linux 5.4 vfs_readlink() returns the copied byte count. */
++			len = min_t(size_t, len, buflen);
 +			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 +					entry->info.target_pathname, entry->info.redirected_pathname);
-+			if (strlen(entry->info.redirected_pathname) >= buflen) {
-+				SUSFS_LOGE("buflen not big enough\n");
-+				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-+				return -ENAMETOOLONG;
-+			}
-+			if (copy_to_user(buffer, entry->info.redirected_pathname, strlen(entry->info.redirected_pathname))) {
++			if (copy_to_user(buffer, entry->info.redirected_pathname, len)) {
 +				SUSFS_LOGE("copy_to_user() failed\n");
 +				srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
 +				return -EFAULT;
 +			}
 +			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-+			return 0;
++			return len;
 +		}
 +	}
 +	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
@@ -3355,9 +4366,10 @@ index 0000000..336e2b1
 +	struct st_susfs_open_redirect_hlist *entry = NULL;
 +	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
 +
-+	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
++	hash_for_each_possible_srcu(OPEN_REDIRECT_HLIST, entry, node,
++				    inode->i_ino, &susfs_srcu_open_redirect) {
 +		if (entry->reversed_lookup_only &&
-+			entry->target_dev == inode->i_sb->s_dev)
++		    entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			SUSFS_LOGI("spoof path '%s' to '%s'\n",
 +					entry->info.target_pathname, entry->info.redirected_pathname);
@@ -3384,9 +4396,10 @@ index 0000000..336e2b1
 +		return -EINVAL;
 +	}
 +
-+	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
++	hash_for_each_possible_srcu(OPEN_REDIRECT_HLIST, entry, node,
++				    inode->i_ino, &susfs_srcu_open_redirect) {
 +		if (entry->reversed_lookup_only &&
-+			entry->target_dev == inode->i_sb->s_dev)
++		    entry->target_dev == inode->i_sb->s_dev)
 +		{
 +			SUSFS_LOGI("spoof maps ino/dev/name for redirected path: '%s'\n",
 +					entry->info.target_pathname);
@@ -3411,6 +4424,10 @@ index 0000000..336e2b1
 +		info.err = -EFAULT;
 +		goto out_copy_to_user;
 +	}
++	info.err = susfs_validate_pathname(info.target_pathname,
++					  sizeof(info.target_pathname));
++	if (info.err)
++		goto out_copy_to_user;
 +
 +	info.err = kern_path(info.target_pathname, LOOKUP_FOLLOW, &path);
 +	if (info.err) {
@@ -3436,6 +4453,435 @@ index 0000000..336e2b1
 +	SUSFS_LOGI("CMD_SUSFS_ADD_SUS_MAP -> ret: %d\n", info.err);
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
++
++/* priority uid filter */
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++/*****************************************/
++/* getpriority uid filter (bitmap)       */
++/*****************************************/
++/* The uids that are hidden from the apps that abuse the getpriority syscall
++ * to find out the existing uids. Only the uids within the app uid range
++ * (10000 - 19999) are supported.
++ */
++
++struct susfs_priority_uid_filter_bitmap {
++	struct rcu_head			rcu;
++	unsigned long			bits[SUSFS_UID_FILTER_BITMAP_LEN];
++};
++
++static struct susfs_priority_uid_filter_bitmap __rcu *priority_uid_filter_bitmap;
++static DEFINE_MUTEX(susfs_mutex_lock_priority_uid_filter);
++/*
++ * The app package names of the apps that are currently filtered.
++ * They are stored so that the uids of the apps can be resolved again whenever
++ * the apps are installed or uninstalled, because the uid of an app changes
++ * when the app is reinstalled.
++ * Protected by susfs_mutex_lock_priority_uid_filter.
++ */
++static char *susfs_priority_app_strings = NULL;
++/* Ensures that there is only one resolving thread running at the same time */
++static atomic_t susfs_priority_app_strings_running = ATOMIC_INIT(0);
++
++/*
++ * Checks whether the given string is a valid app package name.
++ * Returns true if it is a valid app package name.
++ */
++static bool susfs_is_valid_app_name(const char *app_name) {
++	const char *p = app_name;
++	size_t len = strlen(app_name);
++
++	if (len == 0 || len > 255)
++		return false;
++
++	/* reject the relative paths to prevent any path traversal */
++	if (!strcmp(app_name, ".") || !strcmp(app_name, ".."))
++		return false;
++
++	for (; *p != '\0'; p++) {
++		if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
++			(*p >= '0' && *p <= '9') || *p == '.' || *p == '_')
++			continue;
++		return false;
++	}
++
++	return true;
++}
++
++/*
++ * Resolves the uid of the given app package name from /data/system/packages.list.
++ * Returns 0 on success, a negative errno on failure.
++ */
++static int susfs_resolve_priority_app_uid(const char *app_name, uid_t *uid) {
++	struct file *fp;
++	char *buf = NULL;
++	char *line, *tmp, *p;
++	char *pkg_name, *uid_str;
++	loff_t pos = 0;
++	size_t size;
++	unsigned long val;
++	int ret = -ENOENT;
++
++	if (!app_name || !*app_name || !uid)
++		return -EINVAL;
++
++	if (!susfs_is_valid_app_name(app_name))
++		return -EINVAL;
++
++	fp = filp_open("/data/system/packages.list", O_RDONLY | O_NOATIME, 0);
++	if (IS_ERR(fp)) {
++		ret = PTR_ERR(fp);
++		SUSFS_LOGE("failed to open /data/system/packages.list: %d\n", ret);
++		return ret;
++	}
++
++	size = i_size_read(file_inode(fp));
++	if (size <= 0 || size > (4 * 1024 * 1024)) {
++		filp_close(fp, NULL);
++		return -EFBIG;
++	}
++
++	buf = vmalloc(size + 1);
++	if (!buf) {
++		filp_close(fp, NULL);
++		return -ENOMEM;
++	}
++	buf[size] = '\0';
++
++	ret = kernel_read(fp, buf, size, &pos);
++	filp_close(fp, NULL);
++	if (ret != (int)size) {
++		vfree(buf);
++		return -EIO;
++	}
++
++	line = buf;
++	while (line && *line) {
++		p = strchr(line, '\n');
++		if (p) {
++			*p = '\0';
++			tmp = p + 1;
++		} else {
++			tmp = NULL;
++		}
++
++		/* skip empty lines */
++		if (*line == '\0' || *line == '\r') {
++			line = tmp;
++			continue;
++		}
++
++		/* packages.list format: <package> <uid> <gid> ... */
++		pkg_name = strsep(&line, " \t");
++		if (!pkg_name || *pkg_name == '\0') {
++			line = tmp;
++			continue;
++		}
++
++		uid_str = strsep(&line, " \t");
++		if (!uid_str || *uid_str == '\0') {
++			line = tmp;
++			continue;
++		}
++
++		if (!strcmp(pkg_name, app_name)) {
++			if (kstrtoul(uid_str, 10, &val)) {
++				vfree(buf);
++				return -EINVAL;
++			}
++
++			*uid = (uid_t)val % 100000;
++
++			vfree(buf);
++
++			if (*uid < SUSFS_UID_FILTER_MIN_UID ||
++			    *uid > SUSFS_UID_FILTER_MAX_UID)
++				return -EINVAL;
++
++			return 0;
++		}
++
++		line = tmp;
++	}
++
++	vfree(buf);
++	return -ENOENT;
++}
++
++/*
++ * Parses the comma separated list of the app package names, resolves the uid
++ * of every app and maps the uids into the given bitmap.
++ *
++ * The spaces before and after the commas are ignored.
++ * The given string is modified while it is being parsed.
++ * If 'skip_failed' is true, the apps whose data path cannot be found are
++ * skipped (they are uninstalled already), otherwise an error is returned.
++ * Returns 0 on success, a negative errno on failure.
++ */
++static int susfs_parse_priority_app_names(char *app_str, unsigned long *bits, bool skip_failed) {
++	char *token = NULL;
++	char *saveptr = app_str;
++	uid_t uid = 0;
++	int ret;
++
++	while ((token = strsep(&saveptr, ",")) != NULL) {
++		token = strim(token);
++		if (*token == '\0') {
++			/* tolerate the empty items, e.g., "com.foo,,com.bar" */
++			continue;
++		}
++
++		if (!susfs_is_valid_app_name(token)) {
++			SUSFS_LOGE("invalid app name '%s'\n", token);
++			return -EINVAL;
++		}
++
++		ret = susfs_resolve_priority_app_uid(token, &uid);
++		if (ret) {
++			if (skip_failed)
++				continue;
++			return ret;
++		}
++
++		if (uid < SUSFS_UID_FILTER_MIN_UID || uid > SUSFS_UID_FILTER_MAX_UID) {
++			SUSFS_LOGE("the uid %u of the app '%s' is out of the allowed range [%d, %d]\n",
++					uid, token, SUSFS_UID_FILTER_MIN_UID,
++					SUSFS_UID_FILTER_MAX_UID);
++			if (!skip_failed)
++				return -EINVAL;
++			continue;
++		}
++
++		set_bit(uid - SUSFS_UID_FILTER_MIN_UID, bits);
++		SUSFS_LOGI("app_name '%s', uid '%u' is now added to priority_uid_filter_bitmap\n", token, uid);
++	}
++
++	return 0;
++}
++
++void susfs_set_priority_uid_filter(void __user **user_info) {
++	struct st_susfs_priority_uid_filter *info = NULL;
++	struct susfs_priority_uid_filter_bitmap *new_bitmap = NULL;
++	struct susfs_priority_uid_filter_bitmap *old_bitmap = NULL;
++	char *new_app_strings = NULL;
++	struct cred *orig_cred = NULL;
++	size_t app_str_len = 0;
++	int err = 0;
++	static bool is_uid_filter_set_before = false;
++
++	info = kvmalloc(sizeof(*info), GFP_KERNEL | __GFP_ZERO);
++	if (!info) {
++		err = -ENOMEM;
++		goto out_copy_to_user;
++	}
++
++	if (copy_from_user(info, (struct st_susfs_priority_uid_filter __user*)*user_info, sizeof(*info))) {
++		err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	/* the app names string must be null terminated within the buffer */
++	if (!memchr(info->app_strings, '\0', sizeof(info->app_strings))) {
++		SUSFS_LOGE("the app names string is not null terminated\n");
++		err = -EINVAL;
++		goto out_copy_to_user;
++	}
++
++	if (*info->app_strings == '\0') {
++		SUSFS_LOGE("the app names string cannot be empty\n");
++		err = -EINVAL;
++		goto out_copy_to_user;
++	}
++
++	app_str_len = strlen(info->app_strings);
++
++	/*
++	 * The app names are stored as they are, so that the uids of the apps can
++	 * be resolved again later on, when the apps are installed or uninstalled.
++	 */
++	new_app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
++	if (!new_app_strings) {
++		err = -ENOMEM;
++		goto out_copy_to_user;
++	}
++	memcpy(new_app_strings, info->app_strings, app_str_len + 1);
++
++	new_bitmap = (struct susfs_priority_uid_filter_bitmap *)kzalloc(sizeof(*new_bitmap), GFP_KERNEL);
++	if (!new_bitmap) {
++		err = -ENOMEM;
++		goto out_free_new_app_strings;
++	}
++
++	/*
++	 * The data paths of the apps cannot be accessed with the selinux
++	 * restrictions of the calling process, hence the selinux domain is
++	 * switched to the KernelSU one before the uids are resolved.
++	 */
++	orig_cred = susfs_switch_to_ksu_domain();
++	if (!orig_cred) {
++		err = -EINVAL;
++		goto out_free_new_bitmap;
++	}
++
++	if (is_uid_filter_set_before)
++		SUSFS_LOGI("renewing the priority uid filter\n");
++	err = susfs_parse_priority_app_names(info->app_strings, new_bitmap->bits, true);
++
++	susfs_restore_creds(orig_cred);
++	orig_cred = NULL;
++
++	if (err)
++		goto out_free_new_bitmap;
++
++	/*
++	 * Publish the new bitmap and drop the old one.
++	 * The mutex serializes the writers, while the readers are protected
++	 * by RCU, hence the readers always see a consistent bitmap and they
++	 * never access a freed bitmap.
++	 */
++	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
++	old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
++	rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
++	new_bitmap = NULL;
++	kvfree(susfs_priority_app_strings);
++	susfs_priority_app_strings = new_app_strings;
++	new_app_strings = NULL;
++	if (!is_uid_filter_set_before)
++		is_uid_filter_set_before = true;
++	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
++	synchronize_rcu();
++	kfree_rcu(old_bitmap, rcu);
++
++	SUSFS_LOGI("the priority uid filter is set\n");
++	err = 0;
++
++out_free_new_bitmap:
++	if (new_bitmap)
++		kfree(new_bitmap);
++out_free_new_app_strings:
++	if (new_app_strings)
++		kvfree(new_app_strings);
++out_copy_to_user:
++	if (copy_to_user(&((struct st_susfs_priority_uid_filter __user*)*user_info)->err, &err, sizeof(err))) {
++		err = -EFAULT;
++	}
++	SUSFS_LOGI("CMD_SUSFS_SET_PRIORITY_UID_FILTER -> ret: %d\n", err);
++	if (info)
++		kvfree(info);
++}
++
++/*
++ * The thread that resolves the uids of the stored app package names again,
++ * so that the filter stays up to date when the apps are installed or
++ * uninstalled, because the uid of an app changes when it is reinstalled.
++ */
++static int susfs_priority_app_strings_worker(void *data) {
++	struct susfs_priority_uid_filter_bitmap *new_bitmap = NULL;
++	struct susfs_priority_uid_filter_bitmap *old_bitmap = NULL;
++	struct cred *orig_cred = NULL;
++	char *app_strings = NULL;
++	size_t app_str_len = 0;
++	int ret = 0;
++
++	/*
++	 * The data paths of the apps cannot be accessed with the selinux
++	 * restrictions of the default domain of the thread, hence the selinux
++	 * domain is switched to the KernelSU one.
++	 */
++	orig_cred = susfs_switch_to_ksu_domain();
++	if (!orig_cred)
++		goto out;
++
++	/* take a snapshot of the stored app package names */
++	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
++	if (susfs_priority_app_strings) {
++		app_str_len = strlen(susfs_priority_app_strings);
++		app_strings = kvmalloc(app_str_len + 1, GFP_KERNEL | __GFP_ZERO);
++		if (app_strings)
++			memcpy(app_strings, susfs_priority_app_strings, app_str_len + 1);
++	}
++	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
++
++	if (!app_strings)
++		goto out_restore_creds;
++
++	new_bitmap = (struct susfs_priority_uid_filter_bitmap *)kzalloc(sizeof(*new_bitmap), GFP_KERNEL);
++	if (!new_bitmap)
++		goto out_restore_creds;
++
++	/* the apps that are uninstalled already are skipped */
++	ret = susfs_parse_priority_app_names(app_strings, new_bitmap->bits, true);
++	if (ret)
++		goto out_restore_creds;
++
++	/*
++	 * The old bitmap is zeroed and the newly resolved uids are mapped into
++	 * the new one, which is then published to the readers.
++	 */
++	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
++	old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
++	rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
++	new_bitmap = NULL;
++	mutex_unlock(&susfs_mutex_lock_priority_uid_filter);
++	synchronize_rcu();
++	kfree_rcu(old_bitmap, rcu);
++
++	SUSFS_LOGI("the uids of the priority uid filter are resolved again\n");
++
++out_restore_creds:
++	susfs_restore_creds(orig_cred);
++	orig_cred = NULL;
++out:
++	if (new_bitmap)
++		kfree(new_bitmap);
++	if (app_strings)
++		kvfree(app_strings);
++	atomic_set(&susfs_priority_app_strings_running, 0);
++
++	return ret;
++}
++
++/*
++ * Resolves the uids of the stored app package names again in a new thread,
++ * because the resolving of the uids requires the KernelSU selinux domain,
++ * which must not be applied to the calling process.
++ */
++void susfs_parse_priority_app_strings(void) {
++	/* do not spawn a new thread if there is already one running */
++	if (atomic_cmpxchg(&susfs_priority_app_strings_running, 0, 1))
++		return;
++
++	if (IS_ERR(kthread_run(susfs_priority_app_strings_worker, NULL, "susfs_gpsp_appstr"))) {
++		atomic_set(&susfs_priority_app_strings_running, 0);
++		SUSFS_LOGE("failed to create the thread susfs_priority_app_strings\n");
++	}
++}
++
++/*
++ * Lockless lookup for the getpriority/setpriority syscall path.
++ * Returns true if the uid is hidden by the priority uid filter.
++ */
++bool susfs_is_priority_uid_filtered(uid_t uid) {
++	struct susfs_priority_uid_filter_bitmap *bitmap;
++
++	uid_t app_id = uid % 100000;
++
++	if (app_id < SUSFS_UID_FILTER_MIN_UID ||
++		app_id > SUSFS_UID_FILTER_MAX_UID)
++		return false;
++
++	/* no need rcu_read_lock() and rcu_read_unlock() here as caller already holds it */
++	bitmap = rcu_dereference(priority_uid_filter_bitmap);
++	if (likely(bitmap)) {
++		if (test_bit(app_id - SUSFS_UID_FILTER_MIN_UID, bitmap->bits)) {
++			//SUSFS_LOGI("uid '%u' is filtered\n", uid);
++			return true;
++		}
++	}
++
++	return false;
++}
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
 +
 +/* susfs avc log spoofing */
 +DEFINE_STATIC_KEY_FALSE(susfs_is_avc_log_spoofing_enabled);
@@ -3814,10 +5260,10 @@ index 0000000..336e2b1
 +
 +/* No module exit is needed becuase it should never be a loadable kernel module */
 +//void __init susfs_exit(void)
-+
+
 diff --git a/include/linux/bootconfig.h b/include/linux/bootconfig.h
 new file mode 100644
-index 0000000..6bdd94c
+index 0000000000000000000000000000000000000000..6bdd94cff4e2ae3e0d7da9d98fc96cafcbe4d752
 --- /dev/null
 +++ b/include/linux/bootconfig.h
 @@ -0,0 +1,283 @@
@@ -4104,12 +5550,12 @@ index 0000000..6bdd94c
 +void __init xbc_debug_dump(void);
 +
 +#endif
+
 diff --git a/include/linux/susfs.h b/include/linux/susfs.h
 new file mode 100644
-index 0000000..26cdbaf
 --- /dev/null
 +++ b/include/linux/susfs.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,269 @@
 +#ifndef KSU_SUSFS_H
 +#define KSU_SUSFS_H
 +
@@ -4121,19 +5567,18 @@ index 0000000..26cdbaf
 +#include <linux/susfs_def.h>
 +#include <linux/statfs.h>
 +
-+#define SUSFS_VERSION "v2.3.0"
-+/* This tree is the OnePlus SM8350 vendor 5.4 backport. */
-+#define SUSFS_VARIANT "NON-GKI"
++#define SUSFS_VERSION "v2.4.0"
++/* OnePlus SM8350 Qualcomm GKI 1.0 (Linux 5.4). */
++#define SUSFS_VARIANT "GKI"
 +
 +/*********/
 +/* MACRO */
 +/*********/
-+#define getname_safe(name) (name == NULL ? ERR_PTR(-EINVAL) : getname(name))
-+#define putname_safe(name) (IS_ERR(name) ? NULL : putname(name))
 +
 +/********/
 +/* ENUM */
 +/********/
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +enum UID_SCHEME {
 +	UID_NON_APP_PROC = 0,
 +	UID_ROOT_PROC_EXCEPT_SU_PROC,
@@ -4141,6 +5586,7 @@ index 0000000..26cdbaf
 +	UID_UMOUNTED_APP_PROC,
 +	UID_UMOUNTED_PROC,
 +};
++#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 +
 +/**********/
 +/* STRUCT */
@@ -4156,6 +5602,12 @@ index 0000000..26cdbaf
 +	struct list_head                        list;
 +	struct st_susfs_sus_path                info;
 +	char                                    target_pathname[SUSFS_MAX_LEN_PATHNAME];
++};
++
++/* sus_path uid filter */
++struct st_susfs_sus_path_uid_filter {
++	char                                    app_strings[SUSFS_APP_STR_BUF_SIZE];
++	int                                     err;
 +};
 +#endif
 +
@@ -4268,6 +5720,14 @@ index 0000000..26cdbaf
 +};
 +#endif
 +
++/* priority UID filter */
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++struct st_susfs_priority_uid_filter {
++	char                                    app_strings[SUSFS_APP_STR_BUF_SIZE];
++	int                                     err;
++};
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
 +/* avc log spoofing */
 +struct st_susfs_avc_log_spoofing {
 +	bool                                    enabled;
@@ -4299,6 +5759,8 @@ index 0000000..26cdbaf
 +#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 +void susfs_add_sus_path(void __user **user_info);
 +void susfs_add_sus_path_loop(void __user **user_info);
++void susfs_set_sus_path_uid_filter(void __user **user_info);
++void susfs_parse_sus_path_app_strings(void);
 +#endif
 +
 +/* sus_mount */
@@ -4338,6 +5800,19 @@ index 0000000..26cdbaf
 +void susfs_add_sus_map(void __user **user_info);
 +#endif
 +
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++void susfs_set_priority_uid_filter(void __user **user_info);
++void susfs_parse_priority_app_strings(void);
++bool susfs_is_priority_uid_filtered(uid_t uid);
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
++#ifdef CONFIG_KSU_SUSFS
++int susfs_add_sus_type(const char *secctx, u32 type_value);
++bool susfs_is_sus_type_rcu(u32 type_value);
++int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 orig_avd_allowed);
++void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
++#endif // #ifdef CONFIG_KSU_SUSFS
++
 +void susfs_set_avc_log_spoofing(void __user **user_info);
 +
 +void susfs_get_enabled_features(void __user **user_info);
@@ -4350,16 +5825,17 @@ index 0000000..26cdbaf
 +void susfs_init(void);
 +
 +#endif
+
 diff --git a/include/linux/susfs_def.h b/include/linux/susfs_def.h
 new file mode 100644
-index 0000000..69b2dfd
 --- /dev/null
 +++ b/include/linux/susfs_def.h
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,174 @@
 +#ifndef KSU_SUSFS_DEF_H
 +#define KSU_SUSFS_DEF_H
 +
 +#include <linux/bits.h>
++#include <linux/bitops.h>
 +#include <linux/string.h>
 +#include <linux/cred.h>
 +#include <linux/thread_info.h>
@@ -4373,6 +5849,7 @@ index 0000000..69b2dfd
 +#define CMD_SUSFS_SET_ANDROID_DATA_ROOT_PATH 0x55551 /* deprecated */
 +#define CMD_SUSFS_SET_SDCARD_ROOT_PATH 0x55552 /* deprecated */
 +#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x55553
++#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x55554
 +#define CMD_SUSFS_ADD_SUS_MOUNT 0x55560 /* deprecated */
 +#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x55561
 +#define CMD_SUSFS_UMOUNT_FOR_ZYGOTE_ISO_SERVICE 0x55562 /* deprecated */
@@ -4392,12 +5869,14 @@ index 0000000..69b2dfd
 +#define CMD_SUSFS_SUS_SU 0x60000 /* deprecated */
 +#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010
 +#define CMD_SUSFS_ADD_SUS_MAP 0x60020
++#define CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x60030
 +
 +#define SUSFS_MAX_LEN_PATHNAME 256 // 256 should address many paths already unless you are doing some strange experimental stuff, then set your own desired length
 +#define SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE 8192 // 8192 is enough I guess
 +#define SUSFS_ENABLED_FEATURES_SIZE 8192 // 8192 is enough I guess
 +#define SUSFS_MAX_VERSION_BUFSIZE 16
 +#define SUSFS_MAX_VARIANT_BUFSIZE 16
++
 +
 +#define TRY_UMOUNT_DEFAULT 0 /* used by susfs_try_umount() */
 +#define TRY_UMOUNT_DETACH 1 /* used by susfs_try_umount() */
@@ -4409,6 +5888,12 @@ index 0000000..69b2dfd
 +#ifndef FUSE_SUPER_MAGIC
 +#define FUSE_SUPER_MAGIC 0x65735546
 +#endif
++
++#define SUSFS_APP_STR_BUF_SIZE 65535
++#define SUSFS_UID_FILTER_MIN_UID 10000
++#define SUSFS_UID_FILTER_MAX_UID 19999
++#define SUSFS_UID_FILTER_UID_NUM (SUSFS_UID_FILTER_MAX_UID - SUSFS_UID_FILTER_MIN_UID + 1)
++#define SUSFS_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_UID_FILTER_UID_NUM)
 +
 +/*
 + * mnt->mnt.mnt_flags => An 'int' primitive storing flag 'VFSMOUNT_MNT_FLAGS_'
@@ -4507,21 +5992,22 @@ index 0000000..69b2dfd
 +}
 +
 +#define SUSFS_IS_INODE_SUS_MAP(inode) \
-+		inode && inode->i_mapping && \
-+		unlikely(test_bit(AS_FLAGS_SUS_MAP, &inode->i_mapping->flags)) && \
-+		susfs_is_current_proc_umounted_app()
++		((inode) && (inode)->i_mapping && \
++		 unlikely(test_bit(AS_FLAGS_SUS_MAP, &(inode)->i_mapping->flags)) && \
++		 susfs_is_current_proc_umounted_app())
 +
 +#define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) \
-+		inode && inode->i_mapping && \
-+		unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &inode->i_mapping->flags))
++		((inode) && (inode)->i_mapping && \
++		 unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &(inode)->i_mapping->flags)))
 +
 +#define SUSFS_IS_INODE_OPEN_REDIRECT(inode) \
-+		inode && inode->i_mapping && \
-+		unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &inode->i_mapping->flags)) && \
-+		susfs_is_current_proc_umounted_app()
++		((inode) && (inode)->i_mapping && \
++		 unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &(inode)->i_mapping->flags)) && \
++		 susfs_is_current_proc_umounted_app())
 +#endif // #ifndef KSU_SUSFS_DEF_H
+
 diff --git a/init/Kconfig b/init/Kconfig
-index 4a08321..e131e50 100644
+index 4a08321034a6c1b9013db432ed325101e08c591f..e131e50f416ea44210bcfeb96cb64f87319608b7 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
 @@ -1273,6 +1273,18 @@ source "usr/Kconfig"
@@ -4543,19 +6029,29 @@ index 4a08321..e131e50 100644
  choice
  	prompt "Compiler optimization level"
  	default CC_OPTIMIZE_FOR_PERFORMANCE
+
 diff --git a/init/main.c b/init/main.c
-index cb6c59d..6a7d37a 100644
+index cb6c59db4188c27acc69baf8f44ce2384ad12efe..f816dd276067765b70b509146d461aca45eef53a 100644
 --- a/init/main.c
 +++ b/init/main.c
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,8 @@
  #include <linux/ioport.h>
  #include <linux/init.h>
  #include <linux/initrd.h>
 +#include <linux/bootconfig.h>
++#include <linux/limits.h>
  #include <linux/memblock.h>
  #include <linux/acpi.h>
  #include <linux/console.h>
-@@ -140,6 +141,21 @@ char __initdata boot_command_line[COMMAND_LINE_SIZE];
+@@ -99,6 +101,7 @@
+ #include <asm/setup.h>
+ #include <asm/sections.h>
+ #include <asm/cacheflush.h>
++#include <asm/unaligned.h>
+ 
+ #define CREATE_TRACE_POINTS
+ #include <trace/events/initcall.h>
+@@ -140,6 +143,21 @@ char __initdata boot_command_line[COMMAND_LINE_SIZE];
  char *saved_command_line;
  /* Command line for parameter parsing */
  static char *static_command_line;
@@ -4577,7 +6073,7 @@ index cb6c59d..6a7d37a 100644
  /* Command line for per-initcall parameter parsing */
  static char *initcall_command_line;
  
-@@ -249,6 +265,223 @@ static int __init loglevel(char *str)
+@@ -249,6 +267,248 @@ static int __init loglevel(char *str)
  
  early_param("loglevel", loglevel);
  
@@ -4586,35 +6082,47 @@ index cb6c59d..6a7d37a 100644
 +{
 +	u32 size, csum;
 +	char *data;
-+	u32 *hdr;
++	unsigned long start, end, data_addr;
 +	int i;
 +
-+	if (!initrd_end)
++	start = initrd_start;
++	end = initrd_end;
++	if (!start || !end || end <= start)
 +		return NULL;
 +
-+	data = (char *)initrd_end - BOOTCONFIG_MAGIC_LEN;
++	/* Header (size + checksum) and magic must all fit in the initrd. */
++	if (end - start < sizeof(u32) * 2 + BOOTCONFIG_MAGIC_LEN)
++		return NULL;
++
++	data = (char *)end - BOOTCONFIG_MAGIC_LEN;
 +	/*
-+	 * Since Grub may align the size of initrd to 4, we must
-+	 * check the preceding 3 bytes as well.
++	 * Since the initrd size may be aligned to 4 bytes, check up to
++	 * three bytes before the nominal end.  Do not read before the
++	 * initrd start while looking for the marker or its header.
 +	 */
 +	for (i = 0; i < 4; i++) {
++		data_addr = (unsigned long)data;
++		if (data_addr < start || data_addr - start < sizeof(u32) * 2)
++			break;
 +		if (!memcmp(data, BOOTCONFIG_MAGIC, BOOTCONFIG_MAGIC_LEN))
 +			goto found;
-+		data--;
++		if (i < 3)
++			data--;
 +	}
 +	return NULL;
 +
 +found:
-+	hdr = (u32 *)(data - 8);
-+	size = hdr[0];
-+	csum = hdr[1];
++	data_addr = (unsigned long)data;
++	size = get_unaligned_le32(data - sizeof(u32) * 2);
++	csum = get_unaligned_le32(data - sizeof(u32));
 +
-+	data = ((void *)hdr) - size;
-+	if ((unsigned long)data < initrd_start) {
-+		pr_err("bootconfig size %d is greater than initrd size %ld\n",
-+			size, initrd_end - initrd_start);
++	/* Validate the payload length before subtracting it from the pointer. */
++	if ((unsigned long)size > data_addr - start - sizeof(u32) * 2) {
++		pr_err("bootconfig size %u exceeds available initrd data %lu\n",
++			size, data_addr - start - sizeof(u32) * 2);
 +		return NULL;
 +	}
++	data = (char *)(data_addr - sizeof(u32) * 2 - size);
 +
 +	/* Remove bootconfig from initramfs/initrd */
 +	initrd_end = (unsigned long)data;
@@ -4636,42 +6144,55 @@ index cb6c59d..6a7d37a 100644
 +
 +char xbc_namebuf[XBC_KEYLEN_MAX] __initdata;
 +
-+#define rest(dst, end) ((end) > (dst) ? (end) - (dst) : 0)
-+
 +static int __init xbc_snprint_cmdline(char *buf, size_t size,
 +				      struct xbc_node *root)
 +{
 +	struct xbc_node *knode, *vnode;
-+	char *end = buf + size;
 +	const char *val;
-+	int ret;
++	size_t used = 0;
++	int ret, total = 0;
 +
 +	xbc_node_for_each_key_value(root, knode, val) {
++		size_t key_len, value_len, needed, avail;
++
 +		ret = xbc_node_compose_key_after(root, knode,
-+					xbc_namebuf, XBC_KEYLEN_MAX);
++						xbc_namebuf, XBC_KEYLEN_MAX);
 +		if (ret < 0)
 +			return ret;
 +
++		key_len = strlen(xbc_namebuf);
 +		vnode = xbc_node_get_child(knode);
 +		if (!vnode) {
-+			ret = snprintf(buf, rest(buf, end), "%s ", xbc_namebuf);
-+			if (ret < 0)
-+				return ret;
-+			buf += ret;
++			needed = key_len + 1; /* key followed by a space */
++			if (needed > INT_MAX - total)
++				return -EOVERFLOW;
++			if (buf && used < size) {
++				avail = size - used;
++				snprintf(buf + used, avail, "%s ", xbc_namebuf);
++				used += min_t(size_t, needed, avail - 1);
++			}
++			total += needed;
 +			continue;
 +		}
++
 +		xbc_array_for_each_value(vnode, val) {
-+			ret = snprintf(buf, rest(buf, end), "%s=\"%s\" ",
-+				       xbc_namebuf, val);
-+			if (ret < 0)
-+				return ret;
-+			buf += ret;
++			value_len = strlen(val);
++			/* key="value" followed by a space */
++			needed = key_len + value_len + 4;
++			if (needed > INT_MAX - total)
++				return -EOVERFLOW;
++			if (buf && used < size) {
++				avail = size - used;
++				snprintf(buf + used, avail, "%s=\"%s\" ",
++					 xbc_namebuf, val);
++				used += min_t(size_t, needed, avail - 1);
++			}
++			total += needed;
 +		}
 +	}
 +
-+	return buf - (end - size);
++	return total;
 +}
-+#undef rest
 +
 +/* Make an extra command line under given key word */
 +static char * __init xbc_make_cmdline(const char *key)
@@ -4801,7 +6322,7 @@ index cb6c59d..6a7d37a 100644
  /* Change NUL term back to "=", to make "param" the whole string. */
  static int __init repair_env_string(char *param, char *val,
  				    const char *unused, void *arg)
-@@ -378,22 +611,55 @@ static inline void smp_prepare_cpus(unsigned int maxcpus) { }
+@@ -378,22 +638,55 @@ static inline void smp_prepare_cpus(unsigned int maxcpus) { }
   */
  static void __init setup_command_line(char *command_line)
  {
@@ -4864,7 +6385,7 @@ index cb6c59d..6a7d37a 100644
  }
  
  /*
-@@ -604,6 +870,7 @@ asmlinkage __visible void __init start_kernel(void)
+@@ -604,6 +897,7 @@ asmlinkage __visible void __init start_kernel(void)
  	pr_notice("%s", linux_banner);
  	early_security_init();
  	setup_arch(&command_line);
@@ -4872,7 +6393,7 @@ index cb6c59d..6a7d37a 100644
  	setup_command_line(command_line);
  	setup_nr_cpu_ids();
  	setup_per_cpu_areas();
-@@ -624,6 +891,9 @@ asmlinkage __visible void __init start_kernel(void)
+@@ -624,6 +918,9 @@ asmlinkage __visible void __init start_kernel(void)
  	if (!IS_ERR_OR_NULL(after_dashes))
  		parse_args("Setting init args", after_dashes, NULL, 0, -1, -1,
  			   NULL, set_init_arg);
@@ -4882,8 +6403,9 @@ index cb6c59d..6a7d37a 100644
  
  	/* Architectural and non-timekeeping rng init, before allocator init */
  	random_init_early(command_line);
+
 diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
-index 14de0c7..5e2fb68 100644
+index 14de0c7bf756f993904c993825d29f8638ffde9a..5e2fb685eff8b576655f9156371b9c8a8b906a71 100644
 --- a/kernel/kallsyms.c
 +++ b/kernel/kallsyms.c
 @@ -25,6 +25,9 @@
@@ -4933,8 +6455,9 @@ index 14de0c7..5e2fb68 100644
  	return 0;
  }
  
+
 diff --git a/kernel/reboot.c b/kernel/reboot.c
-index 790c2f5..5e1ed7a 100644
+index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873b28ebc0e 100644
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
 @@ -18,6 +18,10 @@
@@ -4965,32 +6488,95 @@ index 790c2f5..5e1ed7a 100644
  	/* We only trust the superuser with rebooting the system. */
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
+
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..22764e160522694392ab0b01f57b77325ea53fd4 100644
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -29,6 +29,10 @@
+ #include <linux/syscalls.h>
+ #include <linux/sysctl.h>
+ 
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++extern bool ksu_seccomp_allow_reboot(const struct seccomp_data *sd);
++#endif
++
+ /* Not exposed in headers: strictly internal use only. */
+ #define SECCOMP_MODE_DEAD	(SECCOMP_MODE_FILTER + 1)
+ 
+@@ -1244,6 +1248,19 @@ int __secure_computing(const struct seccomp_data *sd)
+ 		__secure_computing_strict(this_syscall);  /* may call do_exit */
+ 		return 0;
+ 	case SECCOMP_MODE_FILTER:
++	#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++		{
++			struct seccomp_data ksu_sd;
++
++			/* The architecture may call secure_computing() with NULL. */
++			if (!sd) {
++				populate_seccomp_data(&ksu_sd);
++				sd = &ksu_sd;
++			}
++			if (ksu_seccomp_allow_reboot(sd))
++				return 0;
++		}
++	#endif
+ 		return __seccomp_filter(this_syscall, sd, false);
+ 	/* Surviving SECCOMP_RET_KILL_* must be proactively impossible. */
+ 	case SECCOMP_MODE_DEAD:
+
 diff --git a/kernel/sys.c b/kernel/sys.c
-index 3ed05f0..3680f09 100644
+index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc35074efb 100644
 --- a/kernel/sys.c
 +++ b/kernel/sys.c
-@@ -617,6 +617,9 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
- 	return __sys_setuid(uid);
+@@ -197,6 +197,14 @@ out:
+ 	return error;
  }
  
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++extern bool susfs_is_priority_uid_filtered(uid_t uid);
++#endif
++
 +#ifdef CONFIG_KSU_SUSFS
 +extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
 +#endif
- 
- /*
-  * This function implements a generic ability to update ruid, euid,
-@@ -630,6 +633,10 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
- 	int retval;
- 	kuid_t kruid, keuid, ksuid;
++
+ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ {
+ 	struct task_struct *g, *p;
+@@ -242,6 +250,10 @@ SYSCALL_DEFINE3(setpriority, int, which, int, who, int, niceval)
+ 		if (!who)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++				goto out_unlock;
++#endif
+ 			user = find_user(uid);
+ 			if (!user)
+ 				goto out_unlock;	/* No processes for this user */
+@@ -310,6 +322,10 @@ SYSCALL_DEFINE2(getpriority, int, which, int, who)
+ 		if (!who)
+ 			uid = cred->uid;
+ 		else if (!uid_eq(uid, cred->uid)) {
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++			if (cred->uid.val >= 10000 && susfs_is_priority_uid_filtered(uid.val))
++				goto out_unlock;
++#endif
+ 			user = find_user(uid);
+ 			if (!user)
+ 				goto out_unlock;	/* No processes for this user */
+@@ -680,6 +696,9 @@
+ 	if (retval < 0)
+ 		goto error;
  
 +#ifdef CONFIG_KSU_SUSFS
-+	(void)ksu_handle_setresuid(ruid, euid, suid);
++	ksu_handle_setresuid(ruid, euid, suid);
 +#endif
-+
- 	kruid = make_kuid(ns, ruid);
- 	keuid = make_kuid(ns, euid);
- 	ksuid = make_kuid(ns, suid);
-@@ -1240,12 +1247,20 @@ static int override_release(char __user *release, size_t len)
+ 	return commit_creds(new);
+ 
+ error:
+@@ -1240,12 +1259,20 @@ static int override_release(char __user *release, size_t len)
  	return ret;
  }
  
@@ -5011,8 +6597,9 @@ index 3ed05f0..3680f09 100644
  	up_read(&uts_sem);
  	if (copy_to_user(name, &tmp, sizeof(tmp)))
  		return -EFAULT;
+
 diff --git a/lib/Makefile b/lib/Makefile
-index 4c036a7..d24307a 100644
+index 4c036a73fdbabf0704dec70c08d6deee4850afe2..d24307ade768b4ec4570faa05819a0aff3d068ec 100644
 --- a/lib/Makefile
 +++ b/lib/Makefile
 @@ -291,3 +291,5 @@ obj-$(CONFIG_GENERIC_LIB_MULDI3) += muldi3.o
@@ -5021,12 +6608,13 @@ index 4c036a7..d24307a 100644
  obj-$(CONFIG_OBJAGG) += objagg.o
 +
 +lib-$(CONFIG_BOOT_CONFIG) += bootconfig.o
+
 diff --git a/lib/bootconfig.c b/lib/bootconfig.c
 new file mode 100644
-index 0000000..7f2c58e
+index 0000000000000000000000000000000000000000..f9fc2405acc0737d8920b76b26dfa300da587236
 --- /dev/null
 +++ b/lib/bootconfig.c
-@@ -0,0 +1,921 @@
+@@ -0,0 +1,922 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Extra Boot Config
@@ -5494,11 +7082,12 @@ index 0000000..7f2c58e
 +
 +static int __init __xbc_open_brace(char *p)
 +{
-+	/* Push the last key as open brace */
-+	open_brace[brace_index++] = xbc_node_index(last_parent);
++	/* Check capacity before writing to the fixed-size stack. */
 +	if (brace_index >= XBC_DEPTH_MAX)
 +		return xbc_parse_error("Exceed max depth of braces", p);
 +
++	/* Push the last key as open brace */
++	open_brace[brace_index++] = xbc_node_index(last_parent);
 +	return 0;
 +}
 +
@@ -5754,7 +7343,7 @@ index 0000000..7f2c58e
 +
 +	/* Brace closing */
 +	if (brace_index) {
-+		n = &xbc_nodes[open_brace[brace_index]];
++		n = &xbc_nodes[open_brace[brace_index - 1]];
 +		return xbc_parse_error("Brace is not closed",
 +					xbc_node_get_data(n));
 +	}
@@ -5948,8 +7537,9 @@ index 0000000..7f2c58e
 +			xbc_nodes[i].parent);
 +	}
 +}
+
 diff --git a/mm/memory.c b/mm/memory.c
-index 59b91f2..b3548d4 100644
+index 59b91f2a1635e01928ab47d60b74e13c2891c137..ccab8af5e421a3306f5288db761f99bbda91df33 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
 @@ -41,6 +41,9 @@
@@ -5962,66 +7552,27 @@ index 59b91f2..b3548d4 100644
  #include <linux/sched/mm.h>
  #include <linux/sched/coredump.h>
  #include <linux/sched/numa_balancing.h>
-@@ -4538,12 +4541,21 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
- 	if (down_read_killable(&mm->mmap_sem))
- 		return 0;
- 
-+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+	vma = find_vma(mm, addr);
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+
- 	/* ignore errors, just check how much was successfully transferred */
- 	while (len) {
- 		int bytes, ret, offset;
+@@ -4553,6 +4556,14 @@ int __access_remote_vm(struct task_struct *tsk, struct mm_struct *mm,
  		void *maddr;
  		struct page *page = NULL;
  
 +#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+		if (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
++		/* GUP updates @vma for the previous page; refresh it for @addr. */
++		vma = find_vma(mm, addr);
++		if (vma && addr >= vma->vm_start && vma->vm_file &&
++		    SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))
 +			break;
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 +
  		ret = get_user_pages_remote(tsk, mm, addr, 1,
  				gup_flags, &page, &vma, NULL);
  		if (ret <= 0) {
-diff --git a/security/selinux/avc.c b/security/selinux/avc.c
-index 7e1e6bc..b8e06c9 100644
---- a/security/selinux/avc.c
-+++ b/security/selinux/avc.c
-@@ -41,6 +41,12 @@
- #define avc_cache_stats_incr(field)	do {} while (0)
- #endif
- 
-+#ifdef CONFIG_KSU_SUSFS
-+extern u32 susfs_ksu_sid;
-+extern u32 susfs_priv_app_sid;
-+extern struct static_key_false susfs_is_avc_log_spoofing_enabled;
-+#endif
-+
- struct avc_entry {
- 	u32			ssid;
- 	u32			tsid;
-@@ -719,6 +725,16 @@ static void avc_audit_post_callback(struct audit_buffer *ab, void *a)
- 
- 	rc = security_sid_to_context(sad->state, sad->tsid, &scontext,
- 				     &scontext_len);
-+#ifdef CONFIG_KSU_SUSFS
-+	if (static_branch_likely(&susfs_is_avc_log_spoofing_enabled) && sad->tsid == susfs_ksu_sid) {
-+		if (rc)
-+			audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
-+		else {
-+			audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
-+			kfree(scontext);
-+		}
-+	} else
-+#endif
- 	if (rc)
- 		audit_log_format(ab, " tsid=%d", sad->tsid);
- 	else {
+
 diff --git a/scripts/setlocalversion b/scripts/setlocalversion
+index fc331309707cc8b08e9b7261998afe52529fc856..95a0bee524798ff72067417527eda7088b21b9e5 100644
 --- a/scripts/setlocalversion
 +++ b/scripts/setlocalversion
-@@ -114,12 +114,12 @@
+@@ -114,12 +114,12 @@ scm_version()
  		# it fails. Note that git-diff-index does not refresh the
  		# index, so it may give misleading results. See
  		# git-update-index(1), git-diff-index(1), and git-status(1).
@@ -6041,92 +7592,93 @@ diff --git a/scripts/setlocalversion b/scripts/setlocalversion
  		# All done with git
  		return
 
-diff --git a/fs/dcache.c b/fs/dcache.c
-index f1e1b14..fe25d25 100644
---- a/fs/dcache.c
-+++ b/fs/dcache.c
-@@ -32,6 +32,9 @@
- #include <linux/bit_spinlock.h>
- #include <linux/rculist_bl.h>
- #include <linux/list_lru.h>
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+#include <linux/susfs_def.h>
-+#endif
- #include "internal.h"
- #include "mount.h"
+diff --git a/security/selinux/avc.c b/security/selinux/avc.c
+index 7e1e6bc881b0670b2d02c6ddff7fcef1e34b1536..529df913c9e1563b873f5686f453de7739f4b220 100644
+--- a/security/selinux/avc.c
++++ b/security/selinux/avc.c
+@@ -41,6 +41,13 @@
+ #define avc_cache_stats_incr(field)	do {} while (0)
+ #endif
  
-@@ -2298,6 +2301,13 @@ seqretry:
- 			if (dentry_cmp(dentry, str, hashlen_len(hashlen)) != 0)
- 				continue;
- 		}
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+		if (dentry->d_inode && dentry->d_inode->i_mapping &&
-+		    unlikely(test_bit(AS_FLAGS_SUS_PATH,
-+				      &dentry->d_inode->i_mapping->flags)) &&
-+		    susfs_is_current_proc_umounted_app())
-+			continue;
-+#endif
- 		*seqp = seq;
- 		return dentry;
- 	}
-@@ -2379,6 +2389,13 @@ struct dentry *__d_lookup(const struct dentry *parent, const struct qstr *name)
- 
- 		if (dentry->d_name.hash != hash)
- 			continue;
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+		if (dentry->d_inode && dentry->d_inode->i_mapping &&
-+		    unlikely(test_bit(AS_FLAGS_SUS_PATH,
-+				      &dentry->d_inode->i_mapping->flags)) &&
-+		    susfs_is_current_proc_umounted_app())
-+			continue;
-+#endif
- 
- 		spin_lock(&dentry->d_lock);
- 		if (dentry->d_parent != parent)
-
-diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
---- a/security/selinux/hooks.c
-+++ b/security/selinux/hooks.c
-@@ -107,6 +107,11 @@
- struct selinux_state selinux_state __rticdata;
- #else
- struct selinux_state selinux_state;
++#ifdef CONFIG_KSU_SUSFS
++extern u32 susfs_ksu_sid;
++extern u32 susfs_priv_app_sid;
++extern void susfs_init_selinux_sids(void);
++extern struct static_key_false susfs_is_avc_log_spoofing_enabled;
 +#endif
 +
+ struct avc_entry {
+ 	u32			ssid;
+ 	u32			tsid;
+@@ -719,6 +726,17 @@ static void avc_audit_post_callback(struct audit_buffer *ab, void *a)
+ 
+ 	rc = security_sid_to_context(sad->state, sad->tsid, &scontext,
+ 				     &scontext_len);
++#ifdef CONFIG_KSU_SUSFS
++	susfs_init_selinux_sids();
++	if (static_branch_likely(&susfs_is_avc_log_spoofing_enabled) && sad->tsid == susfs_ksu_sid) {
++		if (rc)
++			audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
++		else {
++			audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
++			kfree(scontext);
++		}
++	} else
++#endif
+ 	if (rc)
+ 		audit_log_format(ab, " tsid=%d", sad->tsid);
+ 	else {
+
+diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
+index e31b72a674e0e3663e7fdb26b7b33313595de7b3..aade57b265123be5b4e793442ce49b64b82efb8c 100644
+--- a/security/selinux/hooks.c
++++ b/security/selinux/hooks.c
+@@ -109,6 +109,12 @@ struct selinux_state selinux_state __rticdata;
+ struct selinux_state selinux_state;
+ #endif
+ 
 +#ifdef CONFIG_KSU_SUSFS
 +extern struct selinux_state fake_state;
 +extern bool ksu_selinux_hide_running __read_mostly;
- #endif
- 
++extern int susfs_security_context_to_sid(struct selinux_state *, const char *, u32, u32 *, gfp_t);
++#endif
++
  /* SECMARK reference count */
-@@ -6474,6 +6479,11 @@
+ static atomic_t selinux_secmark_refcount = ATOMIC_INIT(0);
+ 
+@@ -6474,6 +6480,11 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  	u32 mysid = current_sid(), sid = 0, ptsid;
  	int error;
  	char *str = value;
 +#ifdef CONFIG_KSU_SUSFS
 +	bool should_check_current = (likely(!strcmp(name, "current") &&
 +					     current_uid().val >= 10000 &&
-+					     ksu_selinux_hide_running));
++					     smp_load_acquire(&ksu_selinux_hide_running)));
 +#endif
  
  	/*
  	 * Basic control over ability to set these attributes at all.
-@@ -6509,6 +6519,14 @@
+@@ -6509,6 +6520,17 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
  			str[size-1] = 0;
  			size--;
  		}
 +#ifdef CONFIG_KSU_SUSFS
 +		if (should_check_current) {
 +			u32 tmp_sid = 0;
-+			int fake_error = security_context_to_sid(&fake_state, value, size, &tmp_sid, GFP_KERNEL);
++			int fake_error = security_context_to_sid(&fake_state, value, size,
++							 &tmp_sid, GFP_KERNEL);
 +			if (fake_error)
 +				return fake_error;
-+		}
++			error = susfs_security_context_to_sid(&selinux_state, value,
++							     size, &sid, GFP_KERNEL);
++		} else
 +#endif
  		error = security_context_to_sid(&selinux_state, value, size,
  						&sid, GFP_KERNEL);
  		if (error == -EINVAL && !strcmp(name, "fscreate")) {
+
 diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
+index ee2bcca111005d643202d0855896984eaf41a63e..189405bf31ba5adbb7e7a230d3afa5fba59fba44 100644
 --- a/security/selinux/selinuxfs.c
 +++ b/security/selinux/selinuxfs.c
 @@ -13,6 +13,7 @@
@@ -6137,7 +7689,23 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  #include <linux/pagemap.h>
  #include <linux/slab.h>
  #include <linux/vmalloc.h>
-@@ -126,7 +127,7 @@
+@@ -41,6 +42,15 @@
+ #include "objsec.h"
+ #include "conditional.h"
+ 
++#ifdef CONFIG_KSU_SUSFS
++extern bool ksu_selinux_hide_running __read_mostly;
++extern int susfs_security_context_to_sid(struct selinux_state *, const char *, u32, u32 *, gfp_t);
++extern int susfs_security_context_str_to_sid(struct selinux_state *, const char *, u32 *, gfp_t);
++static ssize_t handle_sel_write_context(struct file *file, char *buf, size_t size);
++static ssize_t handle_sel_write_access(struct file *file, char *buf, size_t size);
++static ssize_t susfs_sel_write_access(struct file *file, char *buf, size_t size);
++#endif
++
+ enum sel_inos {
+ 	SEL_ROOT_INO = 2,
+ 	SEL_LOAD,	/* load policy */
+@@ -126,7 +136,7 @@ static ssize_t sel_read_enforce(struct file *filp, char __user *buf,
  	ssize_t length;
  
  	length = scnprintf(tmpbuf, TMPBUFLEN, "%d",
@@ -6146,7 +7714,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	return simple_read_from_buffer(buf, count, ppos, tmpbuf, length);
  }
  
-@@ -136,7 +137,7 @@
+@@ -136,7 +146,7 @@ static ssize_t sel_write_enforce(struct file *file, const char __user *buf,
  
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
@@ -6155,7 +7723,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	char *page = NULL;
  	ssize_t length;
  	int old_value, new_value;
-@@ -199,7 +200,7 @@
+@@ -199,7 +209,7 @@ static ssize_t sel_read_handle_unknown(struct file *filp, char __user *buf,
  					size_t count, loff_t *ppos)
  {
  	struct selinux_fs_info *fsi = file_inode(filp)->i_sb->s_fs_info;
@@ -6164,7 +7732,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	char tmpbuf[TMPBUFLEN];
  	ssize_t length;
  	ino_t ino = file_inode(filp)->i_ino;
-@@ -219,7 +220,7 @@
+@@ -219,7 +229,7 @@ static const struct file_operations sel_handle_unknown_ops = {
  static int sel_open_handle_status(struct inode *inode, struct file *filp)
  {
  	struct selinux_fs_info *fsi = file_inode(filp)->i_sb->s_fs_info;
@@ -6173,7 +7741,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  
  	if (!status)
  		return -ENOMEM;
-@@ -304,7 +305,7 @@
+@@ -304,7 +314,7 @@ static ssize_t sel_write_disable(struct file *file, const char __user *buf,
  		goto out;
  
  	if (new_value) {
@@ -6182,7 +7750,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  		length = selinux_disable(fsi->state);
  		if (length)
  			goto out;
-@@ -362,7 +363,7 @@
+@@ -362,7 +372,7 @@ static ssize_t sel_read_mls(struct file *filp, char __user *buf,
  	ssize_t length;
  
  	length = scnprintf(tmpbuf, TMPBUFLEN, "%d",
@@ -6191,7 +7759,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	return simple_read_from_buffer(buf, count, ppos, tmpbuf, length);
  }
  
-@@ -379,7 +380,7 @@
+@@ -379,7 +389,7 @@ struct policy_load_memory {
  static int sel_open_policy(struct inode *inode, struct file *filp)
  {
  	struct selinux_fs_info *fsi = inode->i_sb->s_fs_info;
@@ -6200,7 +7768,7 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	struct policy_load_memory *plm = NULL;
  	int rc;
  
-@@ -601,7 +602,7 @@
+@@ -601,7 +611,7 @@ static const struct file_operations sel_load_ops = {
  static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
@@ -6209,199 +7777,695 @@ diff --git a/security/selinux/selinuxfs.c b/security/selinux/selinuxfs.c
  	char *canon = NULL;
  	u32 sid, len;
  	ssize_t length;
-@@ -641,7 +642,7 @@
- 	char tmpbuf[TMPBUFLEN];
- 	ssize_t length;
- 
--	length = scnprintf(tmpbuf, TMPBUFLEN, "%u", fsi->state->checkreqprot);
-+	length = scnprintf(tmpbuf, TMPBUFLEN, "%u", ksu_selinux_hide_select_state(fsi->state)->checkreqprot);
- 	return simple_read_from_buffer(buf, count, ppos, tmpbuf, length);
+@@ -634,6 +644,43 @@ out:
+ 	return length;
  }
  
-@@ -675,7 +676,7 @@
- 	if (sscanf(page, "%u", &new_value) != 1)
- 		goto out;
++#ifdef CONFIG_KSU_SUSFS
++static ssize_t susfs_sel_write_context(struct file *file, char *buf, size_t size)
++{
++	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
++	struct selinux_state *state = fsi->state;
++	char *canon = NULL;
++	u32 sid, len;
++	ssize_t length;
++
++	length = avc_has_perm(&selinux_state, current_sid(), SECINITSID_SECURITY,
++			      SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
++	if (length)
++		goto out;
++	length = susfs_security_context_to_sid(state, buf, size, &sid, GFP_KERNEL);
++	if (length)
++		goto out;
++	length = security_sid_to_context(state, sid, &canon, &len);
++	if (length)
++		goto out;
++	length = -ERANGE;
++	if (len > SIMPLE_TRANSACTION_LIMIT)
++		goto out;
++	memcpy(buf, canon, len);
++	length = len;
++out:
++	kfree(canon);
++	return length;
++}
++
++static ssize_t handle_sel_write_context(struct file *file, char *buf, size_t size)
++{
++	if (current_uid().val >= 10000 && smp_load_acquire(&ksu_selinux_hide_running))
++		return susfs_sel_write_context(file, buf, size);
++	return sel_write_context(file, buf, size);
++}
++#endif
++
+ static ssize_t sel_read_checkreqprot(struct file *filp, char __user *buf,
+ 				     size_t count, loff_t *ppos)
+ {
+@@ -776,12 +823,20 @@ static ssize_t sel_write_user(struct file *file, char *buf, size_t size);
+ static ssize_t sel_write_member(struct file *file, char *buf, size_t size);
  
--	fsi->state->checkreqprot = new_value ? 1 : 0;
-+	ksu_selinux_hide_select_state(fsi->state)->checkreqprot = new_value ? 1 : 0;
- 	length = count;
- out:
- 	kfree(page);
-@@ -692,7 +693,7 @@
- 					size_t count, loff_t *ppos)
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *oldcon = NULL, *newcon = NULL, *taskcon = NULL;
- 	char *req = NULL;
- 	u32 osid, nsid, tsid;
-@@ -821,7 +822,7 @@
- static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *scon = NULL, *tcon = NULL;
- 	u32 ssid, tsid;
- 	u16 tclass;
-@@ -872,7 +873,7 @@
+ static ssize_t (*const write_op[])(struct file *, char *, size_t) = {
++#ifdef CONFIG_KSU_SUSFS
++	[SEL_ACCESS] = handle_sel_write_access,
++#else
+ 	[SEL_ACCESS] = sel_write_access,
++#endif
+ 	[SEL_CREATE] = sel_write_create,
+ 	[SEL_RELABEL] = sel_write_relabel,
+ 	[SEL_USER] = sel_write_user,
+ 	[SEL_MEMBER] = sel_write_member,
++#ifdef CONFIG_KSU_SUSFS
++	[SEL_CONTEXT] = handle_sel_write_context,
++#else
+ 	[SEL_CONTEXT] = sel_write_context,
++#endif
+ };
+ 
+ static ssize_t selinux_transaction_write(struct file *file, const char __user *buf, size_t size, loff_t *pos)
+@@ -869,6 +924,54 @@ out:
+ 	return length;
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS
++static ssize_t susfs_sel_write_access(struct file *file, char *buf, size_t size)
++{
++	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
++	struct selinux_state *state = fsi->state;
++	char *scon = NULL, *tcon = NULL;
++	u32 ssid, tsid;
++	u16 tclass;
++	struct av_decision avd;
++	ssize_t length;
++
++	length = avc_has_perm(&selinux_state, current_sid(), SECINITSID_SECURITY,
++			      SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
++	if (length)
++		goto out;
++	scon = kzalloc(size + 1, GFP_KERNEL);
++	tcon = kzalloc(size + 1, GFP_KERNEL);
++	if (!scon || !tcon) {
++		length = -ENOMEM;
++		goto out;
++	}
++	length = -EINVAL;
++	if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)
++		goto out;
++	length = susfs_security_context_str_to_sid(state, scon, &ssid, GFP_KERNEL);
++	if (length)
++		goto out;
++	length = susfs_security_context_str_to_sid(state, tcon, &tsid, GFP_KERNEL);
++	if (length)
++		goto out;
++	security_compute_av_user(state, ssid, tsid, tclass, &avd);
++	length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x",
++			   avd.allowed, 0xffffffff, avd.auditallow, avd.auditdeny,
++			   avd.seqno, avd.flags);
++out:
++	kfree(tcon);
++	kfree(scon);
++	return length;
++}
++
++static ssize_t handle_sel_write_access(struct file *file, char *buf, size_t size)
++{
++	if (current_uid().val >= 10000 && smp_load_acquire(&ksu_selinux_hide_running))
++		return susfs_sel_write_access(file, buf, size);
++	return sel_write_access(file, buf, size);
++}
++#endif
++
  static ssize_t sel_write_create(struct file *file, char *buf, size_t size)
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *scon = NULL, *tcon = NULL;
- 	char *namebuf = NULL, *objname = NULL;
- 	u32 ssid, tsid, newsid;
-@@ -976,7 +977,7 @@
- static ssize_t sel_write_relabel(struct file *file, char *buf, size_t size)
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *scon = NULL, *tcon = NULL;
- 	u32 ssid, tsid, newsid;
- 	u16 tclass;
-@@ -1037,7 +1038,7 @@
- static ssize_t sel_write_user(struct file *file, char *buf, size_t size)
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *con = NULL, *user = NULL, *ptr;
- 	u32 sid, *sids = NULL;
- 	ssize_t length;
-@@ -1102,7 +1103,7 @@
- static ssize_t sel_write_member(struct file *file, char *buf, size_t size)
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *scon = NULL, *tcon = NULL;
- 	u32 ssid, tsid, newsid;
- 	u16 tclass;
-@@ -1197,7 +1198,7 @@
- 	if (!page)
- 		goto out_unlock;
+
+diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
+index 2d41602b60d835218f1544987d4d0d00ef6e578e..5512fd2537fa048b1af7cf19e8668f0732dd78a9 100644
+--- a/security/selinux/ss/services.c
++++ b/security/selinux/ss/services.c
+@@ -47,6 +47,7 @@
+ #include <linux/sched.h>
+ #include <linux/audit.h>
+ #include <linux/mutex.h>
++#include <linux/version.h>
+ #include <linux/vmalloc.h>
+ #include <net/netlabel.h>
  
--	cur_enforcing = security_get_bool_value(fsi->state, index);
-+	cur_enforcing = security_get_bool_value(ksu_selinux_hide_select_state(fsi->state), index);
- 	if (cur_enforcing < 0) {
- 		ret = cur_enforcing;
- 		goto out_unlock;
-@@ -1361,7 +1362,7 @@
- 	if (!page)
- 		goto out;
+@@ -66,6 +67,16 @@
+ #include "ebitmap.h"
+ #include "audit.h"
  
--	ret = security_get_bools(fsi->state, &num, &names, &values);
-+	ret = security_get_bools(ksu_selinux_hide_select_state(fsi->state), &num, &names, &values);
- 	if (ret)
- 		goto out;
++#ifdef CONFIG_KSU_SUSFS
++extern bool susfs_is_current_ksu_domain(void);
++extern bool susfs_is_sus_type_rcu(u32 type_value);
++extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++/* SukiSU's Linux 5.4 SELinux-hide snapshot owns its original sidtab/map. */
++extern struct selinux_state fake_state;
++#endif
++#endif
++
+ /* Policy capability names */
+ const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
+ 	"network_peer_controls",
+@@ -1195,4 +1206,8 @@ void security_compute_av_user(struct selinux_state *state,
+ 	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
+ 				  NULL);
++#ifdef CONFIG_KSU_SUSFS
++	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type,
++					tclass, &avd->allowed);
++#endif
+  out:
+ 	read_unlock(&state->ss->policy_rwlock);
+@@ -1506,6 +1521,88 @@ static int context_struct_to_sid(struct selinux_state *state,
+ 	return sidtab_context_to_sid(sidtab, context, sid);
+ }
  
-@@ -1387,7 +1388,7 @@
++#ifdef CONFIG_KSU_SUSFS
++/* Resolve a context as SELinux normally does, but reject hidden SUSFS types. */
++int susfs_security_context_to_sid(struct selinux_state *state,
++				  const char *scontext, u32 scontext_len,
++				  u32 *sid, gfp_t gfp)
++{
++	struct policydb *policydb;
++	struct sidtab *sidtab;
++	struct type_datum *typdatum;
++	struct context context;
++	char *scontext2, *p, *type_name, *type_end;
++	int rc;
++
++	if (!scontext_len)
++		return -EINVAL;
++	scontext2 = kmemdup_nul(scontext, scontext_len, gfp);
++	if (!scontext2)
++		return -ENOMEM;
++
++	if (!selinux_initialized(state)) {
++		int i;
++
++		rc = 0;
++		for (i = 1; i < SECINITSID_NUM; i++) {
++			if (initial_sid_to_string[i] &&
++			    !strcmp(initial_sid_to_string[i], scontext2)) {
++				*sid = i;
++				goto out_free;
++			}
++		}
++		*sid = SECINITSID_KERNEL;
++		goto out_free;
++	}
++
++	*sid = SECSID_NULL;
++	read_lock(&state->ss->policy_rwlock);
++	policydb = &state->ss->policydb;
++	sidtab = state->ss->sidtab;
++
++	/* Context syntax is user:role:type[:level]. */
++	p = strchr(scontext2, ':');
++	if (!p)
++		goto invalid_context;
++	p = strchr(p + 1, ':');
++	if (!p)
++		goto invalid_context;
++	type_name = p + 1;
++	type_end = strchr(type_name, ':');
++	if (type_end)
++		*type_end = '\0';
++	typdatum = hashtab_search(policydb->p_types.table, type_name);
++	if (type_end)
++		*type_end = ':';
++	if (typdatum && !typdatum->attribute &&
++	    susfs_is_sus_type_rcu(typdatum->value))
++		goto invalid_context;
++
++	rc = string_to_context_struct(policydb, sidtab, scontext2,
++				      &context, SECSID_NULL);
++	if (rc)
++		goto out_unlock;
++	rc = context_struct_to_sid(state, &context, sid);
++	context_destroy(&context);
++	goto out_unlock;
++
++invalid_context:
++	rc = -EINVAL;
++out_unlock:
++	read_unlock(&state->ss->policy_rwlock);
++out_free:
++	kfree(scontext2);
++	return rc;
++}
++
++int susfs_security_context_str_to_sid(struct selinux_state *state,
++				      const char *scontext, u32 *sid, gfp_t gfp)
++{
++	return susfs_security_context_to_sid(state, scontext, strlen(scontext),
++					     sid, gfp);
++}
++#endif
++
+ static int security_context_to_sid_core(struct selinux_state *state,
+ 					const char *scontext, u32 scontext_len,
+ 					u32 *sid, u32 def_sid, gfp_t gfp_flags,
+@@ -2276,14 +2373,41 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+ 	oldmapping = state->ss->map.mapping;
+ 	state->ss->map.mapping = newmap.mapping;
+ 	state->ss->map.size = newmap.size;
++#ifdef CONFIG_KSU_SUSFS
++	if (susfs_is_current_ksu_domain())
++		seqno = state->ss->latest_granting;
++	else
++#endif
+ 	seqno = ++state->ss->latest_granting;
+ 	write_unlock_irq(&state->ss->policy_rwlock);
+ 
+-	/* Free the old policydb and SID table. */
++	/* Free the old policydb and release old policy resources. */
+ 	policydb_destroy(oldpolicydb);
++#if defined(CONFIG_KSU_SUSFS) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++	if (fake_state.ss && fake_state.ss->sidtab == oldsidtab) {
++		unsigned long flags;
++
++		/*
++		 * The 5.4 SukiSU SELinux-hide view keeps this old SID table.
++		 * sidtab_convert() leaves ->convert pointing to the caller's
++		 * stack convert_params, so detach that live-conversion hook
++		 * before security_load_policy() returns.
++		 */
++		spin_lock_irqsave(&oldsidtab->lock, flags);
++		oldsidtab->convert = NULL;
++		spin_unlock_irqrestore(&oldsidtab->lock, flags);
++	} else {
++		sidtab_destroy(oldsidtab);
++		kfree(oldsidtab);
++	}
++	/* fake_ss.map is a shallow copy and still needs the old mapping. */
++	if (!fake_state.ss || fake_state.ss->map.mapping != oldmapping)
++		kfree(oldmapping);
++#else
+ 	sidtab_destroy(oldsidtab);
+ 	kfree(oldsidtab);
+ 	kfree(oldmapping);
++#endif
+ 
+ 	avc_ss_reset(state->avc, seqno);
+ 	selnl_notify_policyload(seqno);
+
+diff --git a/drivers/input/input.c b/drivers/input/input.c
+index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e8dd44d7f 100644
+--- a/drivers/input/input.c
++++ b/drivers/input/input.c
+@@ -9,8 +9,13 @@
+ #define pr_fmt(fmt) KBUILD_BASENAME ": " fmt
+ 
+ #include <linux/init.h>
+ #include <linux/types.h>
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/jump_label.h>
++extern struct static_key_true ksu_is_input_hook_enabled;
++extern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);
++#endif
+ #include <linux/idr.h>
+ #include <linux/input/mt.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+@@ -449,6 +454,10 @@ void input_event(struct input_dev *dev,
+ 	if (is_event_supported(type, dev->evbit, EV_MAX)) {
+ 
+ 		spin_lock_irqsave(&dev->event_lock, flags);
++#ifdef CONFIG_KSU_SUSFS
++		if (static_key_enabled(&ksu_is_input_hook_enabled.key))
++			ksu_handle_input_handle_event(&type, &code, &value);
++#endif
+ 		input_handle_event(dev, type, code, value);
+ 		spin_unlock_irqrestore(&dev->event_lock, flags);
+ 	}
+
+diff --git a/net/core/dev.c b/net/core/dev.c
+--- a/net/core/dev.c
++++ b/net/core/dev.c
+@@ -4970,2 +4970,2 @@
+-static int (*embms_tm_multicast_recv)(struct sk_buff *skb) __rcu __read_mostly;
++int (*embms_tm_multicast_recv)(struct sk_buff *skb) __rcu __read_mostly;
+ EXPORT_SYMBOL(embms_tm_multicast_recv);
+
+diff --git a/security/selinux/ss/status.c b/security/selinux/ss/status.c
+--- a/security/selinux/ss/status.c
++++ b/security/selinux/ss/status.c
+@@ -12,6 +12,9 @@
+ #include <linux/mutex.h>
+ #include "avc.h"
+ #include "services.h"
++#ifdef CONFIG_KSU_SUSFS
++extern bool susfs_is_current_ksu_domain(void);
++#endif
+ 
+ /*
+  * The selinux_status_page shall be exposed to userspace applications
+@@ -85,6 +88,15 @@
+ 	if (state->ss->status_page) {
+ 		status = page_address(state->ss->status_page);
+ 
++#ifdef CONFIG_KSU_SUSFS
++		if (susfs_is_current_ksu_domain()) {
++			smp_wmb();
++			status->enforcing = enforcing;
++			smp_wmb();
++			mutex_unlock(&state->ss->status_lock);
++			return;
++		}
++#endif
+ 		status->sequence++;
+ 		smp_wmb();
+ 
+@@ -111,6 +123,16 @@
+ 	if (state->ss->status_page) {
+ 		status = page_address(state->ss->status_page);
+ 
++#ifdef CONFIG_KSU_SUSFS
++		if (susfs_is_current_ksu_domain()) {
++			smp_wmb();
++			status->policyload = seqno;
++			status->deny_unknown = !security_get_allow_unknown(state);
++			smp_wmb();
++			mutex_unlock(&state->ss->status_lock);
++			return;
++		}
++#endif
+ 		status->sequence++;
+ 		smp_wmb();
+ 
+
+diff --git a/drivers/block/zram/Kconfig b/drivers/block/zram/Kconfig
+--- a/drivers/block/zram/Kconfig
++++ b/drivers/block/zram/Kconfig
+@@ -3,6 +3,7 @@
+ 	tristate "Compressed RAM block device support"
+ 	depends on BLOCK && SYSFS && ZSMALLOC && CRYPTO
+ 	select CRYPTO_LZO
++	select CRYPTO_LZ4
+ 	help
+ 	  Creates virtual block devices called /dev/zramX (X = 0, 1, ...).
+ 	  Pages written to these disks are compressed and stored in memory
+
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -41,7 +41,7 @@
+ static DEFINE_MUTEX(zram_index_mutex);
+ 
+ static int zram_major;
+-static const char *default_compressor = "lzo-rle";
++static const char *default_compressor = "lz4";
+ 
+ /* Module params (documentation at end) */
+ static unsigned int num_devices = 1;
+
+diff --git a/scripts/Makefile.build b/scripts/Makefile.build
+--- a/scripts/Makefile.build
++++ b/scripts/Makefile.build
+@@ -165,5 +165,5 @@
+ cmd_modversions_c =								\
+-	if $(LLVM_NM) $@ | grep -q __ksymtab; then				\
++	if $(LLVM_NM) $@ | grep '__ksymtab' >/dev/null; then			\
+ 		$(call cmd_gensymtypes_c,$(KBUILD_SYMTYPES),$(@:.o=.symtypes))	\
+ 		    > $@.symversions;						\
+ 	fi;
+
+diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native.c
+--- a/drivers/rpmsg/qcom_glink_native.c
++++ b/drivers/rpmsg/qcom_glink_native.c
+@@ -1100,6 +1100,8 @@
+ 	if (!left_size) {
+ 		spin_lock(&channel->recv_lock);
+ 		if (channel->ept.cb) {
++			if (channel->name && !strcmp(channel->name, "IPCRTR"))
++				glink_resume_pkt = true;
+ 			ret = channel->ept.cb(channel->ept.rpdev,
+ 					intent->data,
+ 					intent->offset,
+@@ -1288,31 +1290,93 @@
+ {
+ 	struct qcom_glink *glink = data;
+ 	struct glink_msg msg;
++	struct glink_channel *channel;
+ 	unsigned int param1;
+ 	unsigned int param2;
+ 	unsigned int avail;
+ 	unsigned int cmd;
++	bool channel_is_ipcrtr;
++	bool channel_is_pmic_logs;
++	bool channel_resolved;
++	bool current_requires_wake;
++	bool wake_for_other = false;
+ 	int ret = 0;
+ 
+-	if (should_wake) {
+-		pr_info("%s: %d triggered %s\n", __func__, irq, glink->irqname);
+-		glink_resume_pkt = true;
+-		pm_system_wakeup();
+-	}
+-	/* To wakeup any blocking writers */
+-	wake_up_all(&glink->tx_avail_notify);
+-
+ 	for (;;) {
+ 		avail = qcom_glink_rx_avail(glink);
++		if (avail < sizeof(msg)) {
++			/* A partial header is a normal wait for more FIFO data. */
++			if (avail)
++				ret = -EAGAIN;
+-		if (avail < sizeof(msg))
+ 			break;
++		}
+ 
+ 		qcom_glink_rx_peak(glink, &msg, 0, sizeof(msg));
+ 
+ 		cmd = le16_to_cpu(msg.cmd);
+ 		param1 = le16_to_cpu(msg.param1);
+ 		param2 = le32_to_cpu(msg.param2);
++		channel = NULL;
++		channel_is_ipcrtr = false;
++		channel_is_pmic_logs = false;
++		channel_resolved = false;
+ 
++		/*
++		 * IPCRTR packets are filtered by QRTR's service-level policy.
++		 * Classify every GLINK command that carries a channel ID, not
++		 * only TX_DATA, so IPCRTR flow-control/close traffic cannot
++		 * bypass that policy. READ_NOTIF is transport bookkeeping and
++		 * carries no channel or application payload.
++		 */
++		if (should_wake) {
++			switch (cmd) {
++			case GLINK_CMD_TX_DATA:
++			case GLINK_CMD_TX_DATA_CONT:
++			case GLINK_CMD_CLOSE:
++			case GLINK_CMD_RX_INTENT_REQ:
++			case GLINK_CMD_INTENT:
++			case GLINK_CMD_RX_DONE:
++			case GLINK_CMD_RX_DONE_W_REUSE:
++			case GLINK_CMD_RX_INTENT_REQ_ACK:
++			case GLINK_CMD_SIGNALS:
++				channel = qcom_glink_channel_ref_get(glink, true,
++							       param1);
++				break;
++			case GLINK_CMD_CLOSE_ACK:
++			case GLINK_CMD_OPEN_ACK:
++				channel = qcom_glink_channel_ref_get(glink, false,
++							       param1);
++				break;
++			case GLINK_CMD_READ_NOTIF:
++				channel_is_ipcrtr = true;
++				break;
++			default:
++				break;
++			}
++		}
++
++		if (channel) {
++			channel_resolved = true;
++			channel_is_ipcrtr = channel->name &&
++				!strcmp(channel->name, "IPCRTR");
++			channel_is_pmic_logs = channel->name &&
++				!strcmp(channel->name, "PMIC_LOGS_ADSP_APPS");
++			qcom_glink_channel_ref_put(channel);
++		}
++		current_requires_wake = !channel_is_ipcrtr;
++
++		/* Intent completion is bookkeeping; debug-log payloads are non-critical. */
++		if (channel_resolved &&
++		    (cmd == GLINK_CMD_RX_DONE ||
++		     cmd == GLINK_CMD_RX_DONE_W_REUSE)) {
++			current_requires_wake = false;
++		} else if (channel_resolved &&
++			   (cmd == GLINK_CMD_TX_DATA ||
++			    cmd == GLINK_CMD_TX_DATA_CONT) &&
++			   channel_is_pmic_logs) {
++			current_requires_wake = false;
++		}
++
+ 		switch (cmd) {
+ 		case GLINK_CMD_VERSION:
+ 		case GLINK_CMD_VERSION_ACK:
+@@ -1335,7 +1399,8 @@
+ 			break;
+ 		case GLINK_CMD_READ_NOTIF:
+ 			qcom_glink_rx_advance(glink, ALIGN(sizeof(msg), 8));
++			/* TX FIFO space is released by this peer read notification. */
++			wake_up_all(&glink->tx_avail_notify);
+-
+ 			mbox_send_message(glink->mbox_chan, NULL);
+ 			mbox_client_txdone(glink->mbox_chan, 0);
+ 			break;
+@@ -1364,13 +1429,30 @@
+ 			break;
  		}
  
- 		isec = selinux_inode(inode);
--		ret = security_genfs_sid(fsi->state, "selinuxfs", page,
-+		ret = security_genfs_sid(ksu_selinux_hide_select_state(fsi->state), "selinuxfs", page,
- 					 SECCLASS_FILE, &sid);
- 		if (ret) {
- 			pr_warn_ratelimited("SELinux: no sid found, defaulting to security isid for %s\n",
-@@ -1425,7 +1426,7 @@
- 					    size_t count, loff_t *ppos)
- {
- 	struct selinux_fs_info *fsi = file_inode(filp)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char tmpbuf[TMPBUFLEN];
- 	ssize_t length;
++		if (ret) {
++			/* -EAGAIN is a normal incomplete FIFO fragment. */
++			if (ret != -EAGAIN && current_requires_wake)
++				wake_for_other = true;
+-		if (ret)
+ 			break;
++		}
++
++		/* Only a fully handled non-IPCRTR message needs a system wake. */
++		if (current_requires_wake)
++			wake_for_other = true;
+ 	}
  
-@@ -1440,7 +1441,7 @@
++	/*
++	 * Do not abort suspend for an empty/partial RX FIFO, IPCRTR
++	 * bookkeeping, or IPCRTR payloads that QRTR will classify. Keep wakeup
++	 * for complete non-IPCRTR messages and other protocol errors.
++	 */
++	if (should_wake && (wake_for_other || (ret && ret != -EAGAIN))) {
++		pr_info("%s: %d triggered %s\n", __func__, irq, glink->irqname);
++		pm_system_wakeup();
++	}
++
+ 	return IRQ_HANDLED;
+ }
+-
+ /* Locally initiated rpmsg_create_ept */
+ static struct glink_channel *qcom_glink_create_local(struct qcom_glink *glink,
+ 						     const char *name)
+diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
+--- a/net/qrtr/qrtr.c
++++ b/net/qrtr/qrtr.c
+@@ -926,13 +926,48 @@
+ 	}
  
- {
- 	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *page;
- 	ssize_t ret;
- 	unsigned int new_value;
-@@ -1479,7 +1480,7 @@
- 				       size_t count, loff_t *ppos)
- {
- 	struct selinux_fs_info *fsi = file_inode(filp)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *page;
- 	ssize_t length;
+ 	qrtr_log_rx_msg(node, skb);
++	/*
++	 * Apply the wake policy before local delivery or forwarding:
++	 * - Sensor node 9 never wakes, including QRTR control packets.
++	 * - Modem node 0 wakes only for WMS/SMS and VOICE data.
++	 * - ADSP node 5 retains its existing no-wake service list for data.
++	 */
++	if (node->nid == 9) {
++		wake = false;
++	} else if (node->nid == 0) {
++		if (cb->type == QRTR_TYPE_DATA) {
++			svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
++			switch (svc_id) {
++			case 0x05: /* QMI WMS: SMS. */
++			case 0x09: /* QMI VOICE: call control. */
++				break;
++			default:
++				wake = false;
++				break;
++			}
++		} else {
++			/* Service discovery and other modem control traffic is housekeeping. */
++			wake = false;
++		}
++	} else if (node->nid == 5 && cb->type == QRTR_TYPE_DATA) {
++		svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
++		if (svc_id > 0) {
++			for (i = 0; i < node->no_wake_svc.size; i++) {
++				if (svc_id == node->no_wake_svc.arr[i]) {
++					wake = false;
++					break;
++				}
++			}
++		}
++	}
+ 	/* All control packets and non-local destined data packets should be
+ 	 * queued to the worker for forwarding handling.
+ 	 */
+ 	if (cb->type != QRTR_TYPE_DATA || cb->dst_node != qrtr_local_nid) {
+ 		skb_queue_tail(&node->rx_queue, skb);
+ 		kthread_queue_work(&node->kworker, &node->read_data);
++		if (wake)
++			pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
+-		pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
+ 	} else {
+ 		ipc = qrtr_port_lookup(cb->dst_port);
+ 		if (!ipc) {
+@@ -940,18 +975,6 @@
+ 			return -ENODEV;
+ 		}
  
-@@ -1499,7 +1500,7 @@
- 					size_t count, loff_t *ppos)
- {
- 	struct selinux_fs_info *fsi = file_inode(filp)->i_sb->s_fs_info;
--	struct selinux_state *state = fsi->state;
-+	struct selinux_state *state = ksu_selinux_hide_select_state(fsi->state);
- 	char *page;
- 	ssize_t length;
+-		if (node->nid == 5) {
+-			svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
+-			if (svc_id > 0) {
+-				for (i = 0; i < node->no_wake_svc.size; i++) {
+-					if (svc_id == node->no_wake_svc.arr[i]) {
+-						wake = false;
+-						break;
+-					}
+-				}
+-			}
+-		}
+-
+ 		if (sock_queue_rcv_skb(&ipc->sk, skb))
+ 			goto err;
  
-@@ -1679,7 +1680,7 @@
- 	ssize_t ret;
+@@ -959,8 +982,8 @@
+ 		 * Force wakeup for all packets except for sensors and blacklisted services
+ 		 * from adsp side
+ 		 */
++		if ((node->nid != 9 && node->nid != 5 && node->nid != 0) ||
++		    ((node->nid == 5 || node->nid == 0) && wake))
+-		if ((node->nid != 9 && node->nid != 5) ||
+-		    (node->nid == 5 && wake))
+ 			pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
  
- 	sid = file_inode(file)->i_ino&SEL_INO_MASK;
--	ret = security_sid_to_context(fsi->state, sid, &con, &len);
-+	ret = security_sid_to_context(ksu_selinux_hide_select_state(fsi->state), sid, &con, &len);
- 	if (ret)
- 		return ret;
- 
-@@ -1775,7 +1776,7 @@
- 	ssize_t length;
- 	unsigned long i_ino = file_inode(file)->i_ino;
- 
--	value = security_policycap_supported(fsi->state, i_ino & SEL_INO_MASK);
-+	value = security_policycap_supported(ksu_selinux_hide_select_state(fsi->state), i_ino & SEL_INO_MASK);
- 	length = scnprintf(tmpbuf, TMPBUFLEN, "%d", value);
- 
- 	return simple_read_from_buffer(buf, count, ppos, tmpbuf, length);
-@@ -1793,7 +1794,7 @@
- 	int i, rc, nperms;
- 	char **perms;
- 
--	rc = security_get_permissions(fsi->state, objclass, &perms, &nperms);
-+	rc = security_get_permissions(ksu_selinux_hide_select_state(fsi->state), objclass, &perms, &nperms);
- 	if (rc)
- 		return rc;
- 
-@@ -1867,7 +1868,7 @@
- 	/* delete any existing entries */
- 	sel_remove_entries(fsi->class_dir);
- 
--	rc = security_get_classes(fsi->state, &classes, &nclasses);
-+	rc = security_get_classes(ksu_selinux_hide_select_state(fsi->state), &classes, &nclasses);
- 	if (rc)
- 		return rc;
+ 		qrtr_port_put(ipc);
+
+diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
+--- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
++++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
+@@ -444,8 +444,6 @@
+ 	if (client->callback) {
+ 		client->callback(client->callback_params,
+ 			IPA_PM_CLIENT_ACTIVATED);
+-	} else {
+-		IPA_PM_ERR_RL("client has no callback");
+ 	}
+ 	mutex_unlock(&ipa_pm_ctx->client_mutex);
  
 diff --git a/include/linux/ksu_selinux_hide.h b/include/linux/ksu_selinux_hide.h
 new file mode 100644
+index 0000000000000000000000000000000000000000..974f90edd3e099377e9cd1a170cc497e67a3e3bb
 --- /dev/null
 +++ b/include/linux/ksu_selinux_hide.h
-@@ -0,0 +1,20 @@
-+/* SPDX-License-Identifier: GPL-2.0 */
+@@ -0,0 +1,18 @@
 +#ifndef _LINUX_KSU_SELINUX_HIDE_H
 +#define _LINUX_KSU_SELINUX_HIDE_H
 +
-+#include <linux/kconfig.h>
 +#include <linux/version.h>
 +
 +struct selinux_state;
 +
-+#if IS_ENABLED(CONFIG_KSU) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#if defined(CONFIG_KSU) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +struct selinux_state *ksu_selinux_hide_select_state(struct selinux_state *state);
 +#else
 +static inline struct selinux_state *
 +ksu_selinux_hide_select_state(struct selinux_state *state)
 +{
-+    return state;
++	return state;
 +}
 +#endif
 +
 +#endif /* _LINUX_KSU_SELINUX_HIDE_H */
+
