@@ -61,14 +61,23 @@ jobs:
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
-          echo "===== BASE FILE: kernel/supercall/supercall.c ====="
-          git -C "$KSU" show HEAD:kernel/supercall/supercall.c | nl -ba
+          git -C "$KSU" archive --format=tar HEAD | gzip -1 > "$RUNNER_TEMP/sukisu-35106-source.tar.gz"
           test -s "$PATCH"
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           echo "SUKISU_35106_PATCH=PASS"
 
-      # 5. 汇总
-      - name: "5. Preflight Result"
+      # 5. 导出固定基线源码用于核对失败上下文
+      - name: "5. Export pinned SukiSU source"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sukisu-35106-source
+          path: ${{ runner.temp }}/sukisu-35106-source.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+      # 6. 汇总
+      - name: "6. Preflight Result"
         run: |
           echo "Both patches apply cleanly to their pinned source trees."
