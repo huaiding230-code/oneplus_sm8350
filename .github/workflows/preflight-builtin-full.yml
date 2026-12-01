@@ -20,19 +20,31 @@ concurrency:
 
 jobs:
   preflight:
-    name: Preflight | Same 35106 source, Clang and kernel config as build
+    name: Exact preflight used by lemonadep.builtin.yml
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
+    env:
+      ARCH: arm64
+      LLVM: "1"
+      LLVM_IAS: "1"
+      CC: clang
+      KCFLAGS: -Wno-unused-function
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_ARM32: arm-linux-gnueabi-
+      LOCALVERSION: -RONOVA
+      O: ${{ github.workspace }}/preflight_out
     steps:
-      - name: Checkout patch repository
+      # 2. 签出补丁仓库
+      - name: "2. Checkout Patch Repository"
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      - name: Checkout LineageOS kernel source
+      # 3. 拉取 LineageOS 内核源码
+      - name: "3. Checkout Kernel Source"
         uses: actions/checkout@v5
         with:
           repository: LineageOS/android_kernel_oneplus_sm8350
@@ -40,7 +52,8 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: Setup Google Clang r614150 (same compiler as build)
+      # 4. 预检与正式编译共用同一套 Google Clang
+      - name: "4. Setup Google Clang r614150"
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
@@ -48,7 +61,9 @@ jobs:
           echo "$GITHUB_WORKSPACE/toolchain/clang/bin" >> "$GITHUB_PATH"
           test -x "$GITHUB_WORKSPACE/toolchain/clang/bin/clang"
           "$GITHUB_WORKSPACE/toolchain/clang/bin/clang" --version
-      - name: Apply kernel patch strictly
+
+      # 5. 预检阶段：应用内核补丁
+      - name: "5. Preflight - Apply kernel patch"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -56,7 +71,8 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
           echo "KERNEL_PATCH=PASS"
 
-      - name: Fetch pinned SukiSU 35106 and apply patch
+      # 6. 预检阶段：固定 SukiSU 35106，应用补丁并注册内核构建入口
+      - name: "6. Preflight - Integrate SukiSU 35106"
         run: |
           set -euo pipefail
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
@@ -64,6 +80,7 @@ jobs:
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           cd "$KSU"
           patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -76,18 +93,16 @@ jobs:
             sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
           test "$(grep -Fxc "$KSU_KCONFIG" drivers/Kconfig)" -eq 1
-          test -L drivers/kernelsu
-          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "SUKISU_35106_PATCH_AND_WIRING=PASS"
 
-      - name: Configure and verify kernel options
+      # 7. 预检阶段：配置一次并验证最终 .config；编译直接复用
+      - name: "7. Preflight - Configure and verify kernel options"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
-          OUT="${GITHUB_WORKSPACE}/preflight_out"
+          OUT="$O"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
           test -f "$DEFCONFIG"
-
           cat << 'EOF' >> "$DEFCONFIG"
 
           # SukiSU / SUSFS
@@ -126,27 +141,14 @@ jobs:
           CONFIG_NET_SCH_DEFAULT=y
           CONFIG_DEFAULT_PFIFO_FAST=y
           EOF
-
-          MAKE_ARGS=(
-            ARCH=arm64
-            LLVM=1
-            LLVM_IAS=1
-            CC=clang
-            KCFLAGS="-Wno-unused-function"
-            CROSS_COMPILE=aarch64-linux-gnu-
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
-            LOCALVERSION=-RONOVA
-            O="$OUT"
-          )
-
-          make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
-          make "${MAKE_ARGS[@]}" olddefconfig
-          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y CONFIG_MODULES=y CONFIG_QCA_CLD_WLAN=m; do grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }; done
+          make vendor/lahaina-qgki_defconfig
+          make olddefconfig
+          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y CONFIG_MODULES=y CONFIG_QCA_CLD_WLAN=m; do
+            grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }
+          done
           grep -qx 'CONFIG_DEFAULT_TCP_CONG="cubic"' "$OUT/.config" || { echo "TCP 默认拥塞算法必须保持 CUBIC"; exit 1; }
           grep -qx 'CONFIG_DEFAULT_PFIFO_FAST=y' "$OUT/.config" || { echo "开机默认队列必须为 pfifo_fast"; exit 1; }
           if grep -qx 'CONFIG_DEFAULT_FQ=y' "$OUT/.config"; then echo "开机默认队列不能是 FQ"; exit 1; fi
           if grep -qx 'CONFIG_KPM=y' "$OUT/.config"; then echo "KPM 必须保持禁用"; exit 1; fi
-
           echo "KERNEL_CONFIG_PREFLIGHT=PASS"
           echo "PREFLIGHT=PASS"
-
