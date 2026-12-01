@@ -13,13 +13,12 @@ index 6c673a8..545c9b1 100644
  
      if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) && !strncmp(name + namelen - 4, ".tmp", 4)) {
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 2ba02ef..89fa904 100644
---- a/kernel/feature/selinux_hide.c
-+++ b/kernel/feature/selinux_hide.c
-@@ -11,6 +11,15 @@
+index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21efd5892c 100644
+@@ -10,6 +10,15 @@
+  * published by the Free Software Foundation.
   *
   */
- 
++
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
 +#include <linux/mutex.h>
 +#include <linux/user_namespace.h>
@@ -28,15 +27,13 @@ index 2ba02ef..89fa904 100644
 +#include <ss/policydb.h>
 +#include <ss/services.h>
 +#endif
-+
+ 
  /**
   *  NOTE: this isnt the fullblown thing like upstream's where we straight up backport
-  *  SELinux. This is just questionable to do when we want to support a plethora of
-@@ -372,6 +381,16 @@ static struct page *ksu_selinux_kernel_status_page(void)
- #endif
+@@ -40,6 +49,16 @@
+ /* the page we serve to unprivileged readers of /sys/fs/selinux/status */
+ struct page *ksu_fake_status_page __read_mostly = NULL;
  
- static struct page *ksu_fake_status_page __read_mostly = nullptr;
-+
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
 +/* Keep the original SELinux state visible after KernelSU policy updates. */
 +struct selinux_state fake_state;
@@ -46,10 +43,243 @@ index 2ba02ef..89fa904 100644
 +bool ksu_selinux_hide_running __read_mostly = false;
 +static void ksu_legacy_update_running(void);
 +#endif
- static int ksu_prepare_fake_status_page()
++
+ struct ksu_sepol_hide_set {
+ 	struct rcu_head rcu;
+ 	u32 count;
+@@ -87,11 +106,25 @@
+ 	return new_set;
+ }
+ 
++static __always_inline bool ksu_sepol_hide_equal(const char *a, const char *b,
++					  size_t len)
++{
++	unsigned int diff = 0;
++	size_t i;
++
++	for (i = 0; i < len; i++)
++		diff |= (unsigned int)((unsigned char)a[i] ^
++				       (unsigned char)b[i]);
++
++	return diff == 0;
++}
++
+ static bool ksu_sepol_hide_set_contains(const struct ksu_sepol_hide_set *set,
+ 					const char *name, size_t len)
  {
- 	struct page *real_page = ksu_selinux_kernel_status_page();
-@@ -399,7 +418,12 @@ static int ksu_prepare_fake_status_page()
+ 	size_t off = 0;
+ 	u32 i;
++	bool hit = false;
+ 
+ 	if (!set || !len)
+ 		return false;
+@@ -100,13 +133,13 @@
+ 		const char *cur = set->data + off;
+ 		size_t cur_len = strlen(cur);
+ 
+-		if (cur_len == len && !memcmp(cur, name, len))
+-			return true;
++		if (cur_len == len)
++			hit |= ksu_sepol_hide_equal(cur, name, len);
+ 
+ 		off += cur_len + 1;
+ 	}
+ 
+-	return false;
++	return hit;
+ }
+ 
+ static bool ksu_sepol_hide_rule_contains(const struct ksu_sepol_hide_set *set,
+@@ -115,6 +148,7 @@
+ {
+ 	size_t off = 0;
+ 	u32 i;
++	bool hit = false;
+ 
+ 	if (!set || !src_len || !tgt_len)
+ 		return false;
+@@ -133,12 +167,12 @@
+ 		cur_tgt_len = strlen(cur_tgt);
+ 		off += cur_tgt_len + 1;
+ 
+-		if (cur_src_len == src_len && !memcmp(cur_src, src, src_len) &&
+-		    cur_tgt_len == tgt_len && !memcmp(cur_tgt, tgt, tgt_len))
+-			return true;
+-	}
+-
+-	return false;
++		if (cur_src_len == src_len && cur_tgt_len == tgt_len)
++			hit |= ksu_sepol_hide_equal(cur_src, src, src_len) &
++				ksu_sepol_hide_equal(cur_tgt, tgt, tgt_len);
++	}
++
++	return hit;
+ }
+ 
+ static void ksu_sepol_hide_publish(struct ksu_sepol_hide_set __rcu **slot,
+@@ -399,25 +433,19 @@
+ 	rcu_read_lock();
+ 
+ 	types = rcu_dereference(ksu_hide_types);
+-	if (types && ksu_sepol_hide_set_contains(types, stype, stype_len)) {
+-		hit = true;
+-		goto out;
+-	}
+-
+-	if (types_only)
+-		goto out;
+-
+-	if (types && ttype && ksu_sepol_hide_set_contains(types, ttype, ttype_len)) {
+-		hit = true;
+-		goto out;
+-	}
+-
+-	rules = rcu_dereference(ksu_hide_rules);
+-	if (rules && ttype &&
+-	    ksu_sepol_hide_rule_contains(rules, stype, stype_len, ttype, ttype_len))
+-		hit = true;
+-
+-out:
++	if (types) {
++		hit |= ksu_sepol_hide_set_contains(types, stype, stype_len);
++		if (!types_only && ttype)
++			hit |= ksu_sepol_hide_set_contains(types, ttype, ttype_len);
++	}
++
++	if (!types_only && ttype) {
++		rules = rcu_dereference(ksu_hide_rules);
++		if (rules)
++			hit |= ksu_sepol_hide_rule_contains(rules, stype, stype_len,
++							 ttype, ttype_len);
++	}
++
+ 	rcu_read_unlock();
+ 	return hit;
+ }
+@@ -444,10 +472,34 @@
+ 	return inode == READ_ONCE(ksu_sel_access_inode);
+ }
+ 
++/* Make a hidden type take the stock unknown-type parser path. */
++static __always_inline void ksu_sepol_hide_rewrite_type(char *str, size_t len,
++						 bool hidden)
++{
++	size_t type_len = 0;
++	const char *type = ksu_sepol_ctx_type(str, len, &type_len);
++	char *writable_type = (char *)type;
++	size_t rewrite_pos, i;
++
++	if (!writable_type || !type_len)
++		return;
++
++	/* Preserve the legacy _su / _su_file invalid-type spelling. */
++	rewrite_pos = writable_type[0] == '_' && type_len > 1 ? 1 : 0;
++	for (i = 0; i < type_len; i++) {
++		char original = READ_ONCE(writable_type[i]);
++		unsigned int replace = (unsigned int)hidden &
++			(unsigned int)(i == rewrite_pos);
++
++		WRITE_ONCE(writable_type[i], replace ? '_' : original);
++	}
++}
++
+ /* selinux_setprocattr handler */
+-int ksu_hide_setprocattr_inline(const char *name, const void *value, size_t size)
+-{
+-	const char *str = value;
++int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size)
++{
++	char *str = value;
++	bool hidden;
+ 
+ 	if (unlikely(!ksu_selinux_hide_enabled))
+ 		return 0;
+@@ -463,20 +515,16 @@
+ 	if (!size || !str || !str[0] || !name)
+ 		return 0;
+ 
+-	if (memcmp(name, "current", sizeof("current")))
+-		return 0;
+-
+-	if (!ksu_should_destroy_context(str, size, true))
+-		return 0;
+-
+-	pr_info_ratelimited("selinux_hide: setprocattr rejected: %.*s\n",
+-			    (int)min_t(size_t, size, 128), str);
+-	return -EINVAL;
+-}
+-
+-int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
+-{
+-	const char *str = value;
++	/* All stock setprocattr context attributes reach security_context_to_sid(). */
++	hidden = ksu_should_destroy_context(str, size, true);
++	ksu_sepol_hide_rewrite_type(str, size, hidden);
++	return 0;
++}
++
++int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size)
++{
++	char *str = (char *)value;
++	bool hidden;
+ 
+ 	if (unlikely(!ksu_selinux_hide_enabled))
+ 		return 0;
+@@ -493,12 +541,9 @@
+ 	if (memcmp(name, "security.selinux", sizeof("security.selinux")))
+ 		return 0;
+ 
+-	if (!ksu_should_destroy_context(str, size, true))
+-		return 0;
+-
+-	pr_info_ratelimited("selinux_hide: inode_setxattr rejected: %.*s\n",
+-			    (int)min_t(size_t, size, 128), str);
+-	return -EINVAL;
++	hidden = ksu_should_destroy_context(str, size, true);
++	ksu_sepol_hide_rewrite_type(str, size, hidden);
++	return 0;
+ }
+ 
+ /* selinux_transaction_write hijack */
+@@ -540,9 +585,11 @@
+ 						     size_t size, loff_t *pos)
+ {
+ 	struct inode *inode = file_inode(file);
++	struct simple_transaction_argresp *ar;
+ 	ssize_t ret;
+ 	char kbuf[128];
+ 	size_t len;
++	bool hidden = false;
+ 
+ 	if (ksu_selinux_hide_enabled && ksu_is_seccomp_enabled() &&
+ 	    current_uid().val >= 10000 &&
+@@ -551,14 +598,21 @@
+ 		len = min(size, sizeof(kbuf) - 1);
+ 		if (!copy_from_user(kbuf, buf, len)) {
+ 			kbuf[len] = '\0';
+-			if (ksu_should_destroy_context(kbuf, len, false)) {
+-				pr_info_ratelimited("selinux_hide: transaction_write rejected: %s\n", kbuf);
+-				return -EINVAL;
+-			}
++			hidden = ksu_should_destroy_context(kbuf, len, false);
+ 		}
+ 	}
+ 
++	/* Let SELinux consume the transaction before masking a hidden result. */
+ 	ret = selinux_transaction_write_fn(file, buf, size, pos);
++	if (hidden && ret > 0) {
++		ar = file->private_data;
++		if (ar) {
++			ar->size = 0;
++			ar->data[0] = '\0';
++		}
++		return -EINVAL;
++	}
++
+ 	if (ret <= 0 || !ksu_selinux_hide_is_access_inode(inode))
+ 		return ret;
+ 
+@@ -706,7 +760,12 @@
  	fake_status->policyload = 0;
  #endif
  
@@ -60,10 +290,10 @@ index 2ba02ef..89fa904 100644
 +		WRITE_ONCE(fake_ss.status_page, new_page);
 +	ksu_legacy_update_running();
 +#endif
-     
- 	pr_info("selinux_hide: ksu_fake_status_page ready! seq=%d\n", fake_status->sequence);
-             
-@@ -419,7 +443,9 @@ static int ksu_prepare_fake_status_page()
+ 	pr_info("selinux_hide: ksu_fake_status_page ready! seq=%u\n", fake_status->sequence);
+ 
+ 	return 0;
+@@ -724,7 +783,9 @@
   *   <  4.3 : extern bool fake_status_initialize_key;
   *            test with a plain READ_ONCE().
   */
@@ -73,10 +303,11 @@ index 2ba02ef..89fa904 100644
  struct page *fake_status __read_mostly = NULL;
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 3, 0)
-@@ -444,6 +470,137 @@ void initialize_fake_status(void)
+@@ -748,6 +809,137 @@
+ 		fake_status = ksu_fake_status_page;
  }
- #endif // CONFIG_KSU_SUSFS
- 
+ #endif /* CONFIG_KSU_SUSFS */
++
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
 +static void ksu_legacy_update_running(void)
 +{
@@ -207,11 +438,10 @@ index 2ba02ef..89fa904 100644
 +}
 +EXPORT_SYMBOL_GPL(ksu_selinux_hide_select_state);
 +#endif /* Linux 5.4 + SUSFS */
-+
- static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = nullptr;
- static __nocfi int ksu_sel_open_handle_status(struct inode *inode, struct file *filp)
- {
-@@ -551,8 +708,12 @@ page_ok:
+ 
+ static int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp) __read_mostly = NULL;
+ 
+@@ -836,8 +1028,12 @@
  	if (fake_status) {
  		if (ksu_fake_status_init_pending())
  			ksu_fake_status_init_stop();
@@ -224,130 +454,66 @@ index 2ba02ef..89fa904 100644
  	} else {
  		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
  	}
-@@ -599,10 +760,14 @@ static int selinux_hide_feature_set(u64 value)
- 		ksu_selinux_hide_enabled = false;
+@@ -874,8 +1070,12 @@
+ 	WRITE_ONCE(ksu_selinux_hide_enabled, enable);
  
  #ifdef CONFIG_KSU_SUSFS
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +	ksu_legacy_update_running();
 +#else
- 	// kernel-side status/context/access spoof follows this flag
+ 	/* kernel-side status/context/access spoof follows this flag */
  	ksu_selinux_hide_running = ksu_selinux_hide_enabled && !!fake_status;
 +#endif
  #endif
  
- 	return ret;
-
+ 	return 0;
+@@ -905,7 +1105,7 @@
+ void __exit ksu_selinux_hide_exit(void)
+ {
+ #ifdef CONFIG_KSU_SUSFS
+-	ksu_selinux_hide_running = false;
++	smp_store_release(&ksu_selinux_hide_running, false);
+ #endif
+ 	ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
 
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
-index 69bb7ad..2e8548c 100644
---- a/kernel/feature/selinux_hide.h
-+++ b/kernel/feature/selinux_hide.h
-@@ -16,8 +16,16 @@
- #ifndef __KSU_H_SELINUX_HIDE
+index f1c7dcb33f04ba81cb05aa76ca6ae6f2730d6e9a..0e6a59d1dac4269686c3807e41bef065f493d2e2 100644
+@@ -15,6 +15,7 @@
  #define __KSU_H_SELINUX_HIDE
  
+ #include <linux/types.h>
 +#include <linux/version.h>
-+
- void ksu_selinux_hide_init();
- void ksu_selinux_hide_exit();
+ 
+ struct inode;
+ struct page;
+@@ -30,6 +31,12 @@
+ 
+ void ksu_selinux_hide_init(void);
+ void ksu_selinux_hide_exit(void);
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
 +struct selinux_state;
 +int ksu_selinux_hide_snapshot_legacy(void);
 +struct selinux_state *ksu_selinux_hide_select_state(struct selinux_state *state);
 +#endif
- #ifdef CONFIG_KSU_SUSFS
- void ksu_susfs_selinux_hide_init(void);
+ 
+ extern bool ksu_selinux_hide_enabled;
+ extern struct page *ksu_fake_status_page;
+@@ -54,10 +61,10 @@
+ bool ksu_should_destroy_context(const char *str, size_t limit, bool types_only);
+ 
+ /*
+- * LSM reachable filters. Return 0 to let the operation continue, -EINVAL to
+- * reject it with the same error SELinux would use for an unknown context.
++ * LSM reachable filters. Hidden labels are poisoned in place so the stock
++ * SELinux parser returns its normal unknown-type error.
+  */
+-int ksu_hide_setprocattr_inline(const char *name, const void *value, size_t size);
+-int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size);
++int ksu_hide_setprocattr_inline(const char *name, void *value, size_t size);
++int ksu_hide_setxattr_inline(const char *name, const void *value, size_t size);
+ 
  #endif
-@@ -347,51 +355,51 @@ static __always_inline void ksu_hide_rewrite(struct ksu_hide_token *token,
- 					     size_t off, const char *entry,
- 					     size_t entry_len)
- {
--	size_t name_len = entry_len - 2;
--	char name[64];
-+	char replacement[8] = { 0 };
- 	char *dst = (char *)token->start;
--	const char *src = dst;
-+	size_t name_len = entry_len > 2 ? entry_len - 2 : 0;
-+	size_t rewrite_off = 0;
-+	size_t rewrite_len = 0;
-+	size_t target_off = off == (size_t)-1 ? 0 : off + 1;
- 	size_t i;
--
--	if (name_len > sizeof(name))
--		return;
--
--	/* Same work for every entry: copy the candidate name out first. */
--	for (i = 0; i < name_len; i++)
--		name[i] = entry[i + 1];
-+	bool valid = off != (size_t)-1;
- 
- #ifdef CONFIG_KSU_SUSFS
--	/*
--	 * Keep the pre-timing-fix poison target on the SUSFS inline-hook path.
--	 * The SUSFS parser has its own copy of string_to_context_struct(), and
--	 * a policy-defined "inv" type would turn the poisoned context into a
--	 * valid one there.  The old "_su"/"_su_file" spelling is deliberately
--	 * not a legal SELinux type and is guaranteed to fail stock parsing.
--	 */
--	name[0] = '_';
--	if (name_len > 1)
--		name[1] = '_';
-+	/* Preserve the legacy _su / _su_file invalid-type spelling. */
-+	if (name_len) {
-+		if (entry[1] == '_')
-+			rewrite_off = 1;
-+		if (name_len > rewrite_off) {
-+			replacement[0] = '_';
-+			rewrite_len = 1;
-+		}
-+	}
- #else
--	if (name_len == sizeof("ksu") - 1 &&
--	    !memcmp(name, "ksu", sizeof("ksu") - 1))
--		memcpy(name, "inv", sizeof("inv") - 1);
--	else if (name_len == sizeof("ksu_file") - 1 &&
--		 !memcmp(name, "ksu_file", sizeof("ksu_file") - 1))
--		memcpy(name, "inv_file", sizeof("inv_file") - 1);
--	else
--		name[0] = name[0] == 'x' ? 'q' : 'x';
-+	if (entry_len == sizeof(":ksu:") - 1 &&
-+	    !memcmp(entry, ":ksu:", sizeof(":ksu:") - 1)) {
-+		memcpy(replacement, "inv", sizeof("inv") - 1);
-+		rewrite_len = sizeof("inv") - 1;
-+	} else if (entry_len == sizeof(":ksu_file:") - 1 &&
-+		   !memcmp(entry, ":ksu_file:", sizeof(":ksu_file:") - 1)) {
-+		memcpy(replacement, "inv_file", sizeof("inv_file") - 1);
-+		rewrite_len = sizeof("inv_file") - 1;
-+	} else if (name_len) {
-+		replacement[0] = entry[1] == 'x' ? 'q' : 'x';
-+		rewrite_len = 1;
-+	}
- #endif
- 
--	if (off != (size_t)-1 && off + 1 + name_len <= token->len) {
--		dst = (char *)token->start + off + 1;
--		src = name;
--	} else if (name_len > token->len) {
--		/* the self-copy must stay inside the token */
--		name_len = token->len;
--	}
-+	/* Always touch the complete token, including on misses. */
-+	for (i = 0; i < token->len; i++) {
-+		size_t pos = target_off + rewrite_off;
-+		unsigned int replace = (unsigned int)valid &
-+			(unsigned int)(i >= pos) &
-+			(unsigned int)(i - (i >= pos ? pos : i) < rewrite_len);
-+		size_t index = i >= pos ? i - pos : 0;
-+		char original = dst[i];
- 
--	for (i = 0; i < name_len; i++)
--		dst[i] = src[i];
-+		dst[i] = replace ? replacement[index] : original;
-+	}
- }
-
 
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 index 0a58cf2..dd74486 100644
@@ -726,22 +892,21 @@ index 4c44cc8..a2e18d3 100644
  	}
  
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index e625226..649a5b6 100644
---- a/kernel/selinux/rules.c
-+++ b/kernel/selinux/rules.c
-@@ -530,7 +530,13 @@ static int ksu_policy_publish(struct policydb *db, size_t base_len,
- 	size_t len = 0;
- 	int ret;
+index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad209484085a 100644
+@@ -243,6 +243,12 @@
+ 	if (!READ_ONCE(live->len))
+ 		return -EAGAIN;
  
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
-+	/* Preserve the original 5.4 policy before the first KSU policy publish. */
++	/* Preserve the original 5.4 policy before KernelSU's first policy update. */
 +	if (ksu_selinux_hide_snapshot_legacy())
 +		pr_warn_once("selinux_hide: continuing without the 5.4 compatibility snapshot\n");
 +#endif
 +
- 	ksu_resolve_policy_api();
- 	ret = ksu_policy_serialize(db, base_len, growth, &buf, &len);
-
+ 	next = kzalloc(sizeof(*next), GFP_KERNEL);
+ 	old = kmalloc(sizeof(*old), GFP_KERNEL);
+ 	return 0;
+ }
 
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index 6acac71..815eb68 100644
@@ -786,10 +951,8 @@ index d171463..8990e11 100644
  		if (invert) {
  			if (perm)
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index a6d606a..2519ed8 100644
---- a/kernel/supercall/supercall.c
-+++ b/kernel/supercall/supercall.c
-@@ -7,7 +7,7 @@ struct ksu_driver_context {
+index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bfe927b4d7 100644
+@@ -7,7 +7,7 @@
  static int anon_ksu_release(struct inode *inode, struct file *filp)
  {
  	kfree(filp->private_data);
@@ -798,7 +961,7 @@ index a6d606a..2519ed8 100644
  	return 0;
  }
  
-@@ -55,7 +55,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long
+@@ -55,7 +55,7 @@
  	}
  
  	fd_install(fd, filp);
@@ -806,24 +969,3 @@ index a6d606a..2519ed8 100644
 +	pr_info_once("ksu fd installed: %d for pid %d\n", fd, current->pid);
  	return fd;
  }
- 
-@@ -179,11 +179,18 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
- 	void __user *arg4 = (void __user *)*arg;
- 
- 	if (magic2 == KSU_INSTALL_MAGIC2) {
--		int fd = ksu_install_fd();
-+		int fd;
-+		/* ksud starts as root; later requests must come from a manager UID. */
-+		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
-+			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
-+					    current_uid().val);
-+			return -EPERM;
-+		}
-+		fd = ksu_install_fd();
- 
--		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
-+		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
- 		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
- 			pr_err("install ksu fd reply err\n");
- 			ksu_close_fd(fd);
-
