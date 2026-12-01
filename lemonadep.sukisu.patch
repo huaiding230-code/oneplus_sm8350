@@ -856,3 +856,4 @@ index a6d606a..2519ed8 100644
  		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
  			pr_err("install ksu fd reply err\n");
  			ksu_close_fd(fd);
+
