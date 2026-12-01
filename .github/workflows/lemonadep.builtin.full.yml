@@ -1,4 +1,4 @@
-name: SukiSU Ultra builtin-new + SUSFS (Official Full Build)
+name: SukiSU 35106 + SUSFS (Boot Only)
 
 on:
   workflow_dispatch:
@@ -135,8 +135,8 @@ jobs:
 
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image
 
-      # 9. AnyKernel3：只打包内核 Image，由 AK3 更新 boot
-      - name: "9. Package AnyKernel3 ZIP"
+      # 8. AnyKernel3：只打包内核 Image，由 AK3 更新 boot
+      - name: "8. Package AnyKernel3 ZIP"
         run: |
           set -euo pipefail
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
@@ -149,8 +149,8 @@ jobs:
           zip -r9 "$ZIP" * -x README.md '*placeholder'
           unzip -tqq "$ZIP"
 
-      # 10. 上传刷机包
-      - name: "10. Upload Build Artifact"
+      # 9. 上传刷机包
+      - name: "9. Upload Build Artifact"
         uses: actions/upload-artifact@v7
         with:
           name: SukiSU-SUSFS-35106-Kernel-OP9P
