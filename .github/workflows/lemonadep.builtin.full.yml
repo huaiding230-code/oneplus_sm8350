@@ -68,7 +68,6 @@ jobs:
         run: |
           cd kernel_source
           OUT="${GITHUB_WORKSPACE}/out"
-          DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
 
           cat << 'EOF' >> "$DEFCONFIG"
 
