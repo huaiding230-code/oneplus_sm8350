@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel_source
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-rollback.patch"
 
       # 6. 获取自托管 SukiSU builtin 最新提交并应用适配补丁。
       - name: "6. Integrate latest SukiSU builtin"
@@ -53,7 +53,7 @@ jobs:
           cd "${GITHUB_WORKSPACE}/kernel_source"
           curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
           cd KernelSU
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
 
       # 7. 配置、检查并只编译内核 Image
       - name: "7. Configure and build kernel"
