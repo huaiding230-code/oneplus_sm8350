@@ -1,4 +1,4 @@
-name: SukiSU latest builtin-new + SUSFS Patch Preflight (LineageOS 24.0)
+name: SukiSU latest builtin + SUSFS Patch Preflight (LineageOS 24.0)
 
 on:
   workflow_dispatch:
@@ -15,12 +15,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-new-full-preflight-${{ github.ref }}
+  group: builtin-full-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: Apply kernel-new and latest SukiSU patches
+    name: Apply kernel-new and latest SukiSU builtin patch
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -50,21 +50,21 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
           echo "KERNEL_NEW_PATCH=PASS"
 
-      - name: Apply SukiSU patch to latest builtin-new
+      - name: Apply SukiSU patch to latest builtin
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}/kernel_source"
-          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin-new
+          curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
 
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           SUKISU_COMMIT="$(git -C "$KSU" rev-parse HEAD)"
-          echo "SukiSU Nova builtin-new HEAD: ${SUKISU_COMMIT}"
+          echo "SukiSU Nova builtin HEAD: ${SUKISU_COMMIT}"
 
           cd "$KSU"
           patch_file="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           test -s "$patch_file"
           patch --batch --forward --fuzz=0 -p1 < "$patch_file"
-          echo "SUKISU_NEW_PATCH=PASS"
+          echo "SUKISU_BUILTIN_PATCH=PASS"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
           test -L drivers/kernelsu
