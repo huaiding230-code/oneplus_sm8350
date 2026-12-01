@@ -3,11 +3,8 @@ name: SukiSU 35106 builtin + SUSFS (vendor_dlkm + vendor_boot)
 on:
   workflow_dispatch:
 
-run-name: SukiSU 35106 builtin build (vendor_dlkm + vendor_boot)
-
 jobs:
   build:
-    name: Build Image + modules + vendor_dlkm + vendor_boot
     runs-on: ubuntu-24.04
     defaults:
       run:

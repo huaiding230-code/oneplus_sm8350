@@ -3,11 +3,8 @@ name: SukiSU 35106 builtin + SUSFS (Full Kernel Compile, Image Artifact)
 on:
   workflow_dispatch:
 
-run-name: SukiSU 35106 builtin full compile (Image artifact)
-
 jobs:
   build:
-    name: Build full kernel (Image artifact only)
     runs-on: ubuntu-24.04
     defaults:
       run:

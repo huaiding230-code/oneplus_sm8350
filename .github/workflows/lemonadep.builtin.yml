@@ -3,11 +3,8 @@ name: SukiSU builtin + SUSFS
 on:
   workflow_dispatch:
 
-run-name: OnePlus 9 Pro | SukiSU 35106 MAIN | Full kernel compile
-
 jobs:
   build:
-    name: MAIN | Full kernel compile
     runs-on: ubuntu-24.04
     defaults:
       run:
