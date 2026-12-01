@@ -241,7 +241,7 @@ index 2ba02ef..bb82f52 100644
  
  	return ret;
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
-index 69bb7ad..9088e4b 100644
+index 69bb7ad..78c5cd2 100644
 --- a/kernel/feature/selinux_hide.h
 +++ b/kernel/feature/selinux_hide.h
 @@ -16,8 +16,16 @@
@@ -261,6 +261,123 @@ index 69bb7ad..9088e4b 100644
  #ifdef CONFIG_KSU_SUSFS
  void ksu_susfs_selinux_hide_init(void);
  #endif
+@@ -332,66 +340,69 @@
+ }
+ 
+ /*
+- * Rewrite a matched type name in place so the stock parser reaches the same
+- * unknown-type failure as the timing probe's equal-length control: :ksu: is
+- * turned into :inv: and :ksu_file: into :inv_file:.  Other hidden type names
+- * get the first character replaced with a valid letter.
+- *
+- * The replacement is built in a local buffer first and the store loop runs on
+- * every call, including misses, where it copies the bytes onto themselves.  A
+- * hit therefore issues exactly the same stores as a miss and only the stored
+- * value differs.  Callers that pass poison == true always hand us a writable
+- * token (setprocattr value, setxattr value, selinuxfs transaction buffer).
++ * Rewrite a matched type name in place.  The hidden :ksu: and :ksu_file:
++ * labels are both changed to an equally sized invalid type; other hidden
++ * types have their first character poisoned.
++ *
++ * Always walk and store the complete token.  The previous store loop used
++ * the matched entry length, so a :ksu_file: hit wrote eight bytes while an
++ * equal-length unknown control miss wrote only three.  That left a second
++ * timing signal after the substring scan.  On a miss this loop copies each
++ * byte onto itself.  Callers passing poison == true provide a writable token.
+  */
+ static __always_inline void ksu_hide_rewrite(struct ksu_hide_token *token,
+ 					     size_t off, const char *entry,
+ 					     size_t entry_len)
+ {
+-	size_t name_len = entry_len - 2;
+-	char name[64];
++	size_t name_len = entry_len > 2 ? entry_len - 2 : 0;
++	size_t rewrite_len = name_len ? 1 : 0;
++	size_t rewrite_off = 0;
++	size_t name_off = off + 1;
++	size_t target_off;
++	size_t end_off;
++	char replacement[3] = { 0, 0, 0 };
+ 	char *dst = (char *)token->start;
+-	const char *src = dst;
+ 	size_t i;
+ 
+-	if (name_len > sizeof(name))
+-		return;
+-
+-	/* Same work for every entry: copy the candidate name out first. */
+-	for (i = 0; i < name_len; i++)
+-		name[i] = entry[i + 1];
+-
+ #ifdef CONFIG_KSU_SUSFS
+-	/*
+-	 * Keep the pre-timing-fix poison target on the SUSFS inline-hook path.
+-	 * The SUSFS parser has its own copy of string_to_context_struct(), and
+-	 * a policy-defined "inv" type would turn the poisoned context into a
+-	 * valid one there.  The old "_su"/"_su_file" spelling is deliberately
+-	 * not a legal SELinux type and is guaranteed to fail stock parsing.
+-	 */
+-	name[0] = '_';
+-	if (name_len > 1)
+-		name[1] = '_';
++	/* Preserve the original _su / _su_file poison spelling. */
++	if (name_len && entry[1] != '_') {
++		replacement[0] = '_';
++	} else if (name_len > 1) {
++		rewrite_off = 1;
++		replacement[0] = '_';
++	} else {
++		rewrite_len = 0;
++	}
+ #else
+-	if (name_len == sizeof("ksu") - 1 &&
+-	    !memcmp(name, "ksu", sizeof("ksu") - 1))
+-		memcpy(name, "inv", sizeof("inv") - 1);
+-	else if (name_len == sizeof("ksu_file") - 1 &&
+-		 !memcmp(name, "ksu_file", sizeof("ksu_file") - 1))
+-		memcpy(name, "inv_file", sizeof("inv_file") - 1);
+-	else
+-		name[0] = name[0] == 'x' ? 'q' : 'x';
++	if (entry_len == sizeof(":ksu:") - 1 &&
++	    !memcmp(entry, ":ksu:", sizeof(":ksu:") - 1)) {
++		replacement[0] = 'i';
++		replacement[1] = 'n';
++		replacement[2] = 'v';
++		rewrite_len = 3;
++	} else if (entry_len == sizeof(":ksu_file:") - 1 &&
++		   !memcmp(entry, ":ksu_file:", sizeof(":ksu_file:") - 1)) {
++		replacement[0] = 'i';
++		replacement[1] = 'n';
++		replacement[2] = 'v';
++		rewrite_len = 3;
++	} else if (name_len) {
++		replacement[0] = entry[1] == 'x' ? 'q' : 'x';
++	}
+ #endif
+ 
+-	if (off != (size_t)-1 && off + 1 + name_len <= token->len) {
+-		dst = (char *)token->start + off + 1;
+-		src = name;
+-	} else if (name_len > token->len) {
+-		/* the self-copy must stay inside the token */
+-		name_len = token->len;
+-	}
+-
+-	for (i = 0; i < name_len; i++)
+-		dst[i] = src[i];
++	target_off = name_off + rewrite_off;
++	end_off = target_off + rewrite_len;
++
++	for (i = 0; i < token->len; i++) {
++		unsigned int replace = (off != (size_t)-1) &
++			(i >= target_off) & (i < end_off);
++		size_t index = i >= target_off ? i - target_off : 0;
++		char original = dst[i];
++
++		dst[i] = replace ? replacement[index] : original;
++	}
+ }
+
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 index 0a58cf2..dd74486 100644
 --- a/kernel/feature/sucompat.c
