@@ -9,6 +9,8 @@ on:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
       - '.github/workflows/lemonadep.builtin.full.yml'
+      - '.github/workflows/lemonadep.builtin.yml'
+      - '.github/workflows/lemonadep.builtin.vendor.yml'
       - '.github/workflows/preflight-builtin-full.yml'
 
 permissions:
