@@ -58,6 +58,10 @@ jobs:
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+          for file in kernel/feature/selinux_hide.c kernel/feature/selinux_hide.h kernel/selinux/rules.c; do
+            echo "===== BASE FILE: $file ====="
+            git -C "$KSU" show "HEAD:$file" | nl -ba | sed -n '1,900p'
+          done
           test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
