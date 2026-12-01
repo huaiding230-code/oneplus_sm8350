@@ -1,13 +1,13 @@
-name: SukiSU 35106 builtin + SUSFS (MAIN / Image only, no vendor)
+name: SukiSU 35106 builtin + SUSFS (MAIN)
 
 on:
   workflow_dispatch:
 
-run-name: OnePlus 9 Pro | SukiSU 35106 MAIN | Full kernel compile | Image only
+run-name: OnePlus 9 Pro | SukiSU 35106 MAIN | Full kernel compile
 
 jobs:
   build:
-    name: MAIN | Full kernel compile + Image ZIP (no vendor partition image)
+    name: MAIN | Full kernel compile
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -125,14 +125,14 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35106 builtin + SUSFS (Image only, no vendor image) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35106 builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P-Image.zip" * -x README.md '*placeholder'
 
       # 9. 上传构建产物
-      - name: "9. Upload Image-only Artifact"
+      - name: "9. Upload Build Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-35106-SUSFS-Image-only-No-Vendor
+          name: SukiSU-35106-SUSFS-Image
           path: SukiSU-SUSFS-Kernel-OP9P-Image.zip
           archive: false
