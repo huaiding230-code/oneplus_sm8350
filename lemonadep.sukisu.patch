@@ -467,14 +467,7 @@ index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21
  #endif
  
  	return 0;
-@@ -905,7 +1105,7 @@
- void __exit ksu_selinux_hide_exit(void)
- {
- #ifdef CONFIG_KSU_SUSFS
--	ksu_selinux_hide_running = false;
-+	smp_store_release(&ksu_selinux_hide_running, false);
- #endif
- 	ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
+
 
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
 index f1c7dcb33f04ba81cb05aa76ca6ae6f2730d6e9a..0e6a59d1dac4269686c3807e41bef065f493d2e2 100644
@@ -893,7 +886,7 @@ index 4c44cc8..a2e18d3 100644
  
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad209484085a 100644
-@@ -243,6 +243,12 @@
+@@ -243,4 +243,10 @@ static int ksu_replace_policy_legacy(ksu_policydb_mutator mutate, void *arg)
  	if (!READ_ONCE(live->len))
  		return -EAGAIN;
  
@@ -904,8 +897,6 @@ index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad20
 +#endif
 +
  	next = kzalloc(sizeof(*next), GFP_KERNEL);
- 	old = kmalloc(sizeof(*old), GFP_KERNEL);
- 	return 0;
  }
 
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
