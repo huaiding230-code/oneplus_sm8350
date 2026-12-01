@@ -8,6 +8,7 @@ on:
     paths:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
+      - '.github/workflows/lemonadep.builtin.yml'
 
 permissions:
   contents: read
