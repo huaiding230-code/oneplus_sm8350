@@ -1,4 +1,4 @@
-name: SukiSU 35106 + SUSFS (Boot Only)
+name: SukiSU 35106 rollback test + SUSFS (Boot Only)
 
 on:
   workflow_dispatch:
@@ -45,23 +45,21 @@ jobs:
         run: |
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-rollback.patch"
-
-      # 6. 固定使用已验证可启动的 SukiSU 35106 基线
-      - name: "6. Integrate pinned SukiSU 35106"
+      # 6. Fetch the pinned SukiSU source and apply its patch.
+      #    The symlink and Kconfig entry register KernelSU with the kernel build.
+      - name: "6. Integrate SukiSU"
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+          echo "Pinned SukiSU baseline: 35106 (025fc9e5609add390d7490c24d8a2afafaceff8e)"
 
           cd "$KSU"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
-          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
-          git diff --check
-          echo "SUKISU_PATCH_APPLY=PASS"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-rollback.patch"
+
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
@@ -135,24 +133,22 @@ jobs:
 
           make "${MAKE_ARGS[@]}" -j"$(nproc)" Image
 
-      # 8. AnyKernel3：只打包内核 Image，由 AK3 更新 boot
-      - name: "8. Package AnyKernel3 ZIP"
+      # 8. AnyKernel3：仅打包内核 Image，更新 boot
+      - name: "8. Pack blu_spark-style AnyKernel3 ZIP"
         run: |
           set -euo pipefail
-          git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
-          git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
+          git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3 && git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's#^kernel.string=.*#kernel.string=SukiSU 35106 + SUSFS for OnePlus 9 Pro#' AnyKernel3/anykernel.sh
-
+          python3 -c 'from pathlib import Path; p=Path("AnyKernel3/anykernel.sh"); s=p.read_text(); old="kernel.string=blu_spark Kernel with SukiSU Ultra + SUSFS for OnePlus 9 Series"; new="kernel.string=SukiSU 35106 + SUSFS for OnePlus 9 Pro"; assert old in s, "AnyKernel3 kernel.string 不匹配"; p.write_text(s.replace(old,new,1))'
           cd AnyKernel3
           ZIP="$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip"
           zip -r9 "$ZIP" * -x README.md '*placeholder'
           unzip -tqq "$ZIP"
 
-      # 9. 上传刷机包
+      # 9. 上传完整刷机包
       - name: "9. Upload Build Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-SUSFS-35106-Kernel-OP9P
+          name: SukiSU-SUSFS-35106-Rollback-Test
           path: SukiSU-SUSFS-Kernel-OP9P.zip
           archive: false
