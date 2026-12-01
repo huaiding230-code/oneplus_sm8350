@@ -237,6 +237,6 @@ jobs:
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-Nova-SUSFS-builtin-Image-Only
+          name: SukiSU-latest-builtin-SUSFS-full-kernel-Image
           path: SukiSU-SUSFS-Kernel-OP9P.zip
           archive: false
