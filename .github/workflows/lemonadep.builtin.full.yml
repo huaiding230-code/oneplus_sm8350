@@ -46,7 +46,7 @@ jobs:
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
-      # 6. 获取自托管 SukiSU builtin-new 最新提交并应用适配补丁。
+      # 6. 获取自托管 SukiSU builtin 最新提交并应用适配补丁。
       - name: "6. Integrate latest SukiSU builtin"
         run: |
           set -euo pipefail
