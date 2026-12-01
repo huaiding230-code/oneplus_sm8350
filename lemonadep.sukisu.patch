@@ -887,17 +887,17 @@ index 4c44cc8..a2e18d3 100644
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index 0bf259f34a47d0ab9fe2da13f496c46e6f68edd0..d0a3764da7f09dc7a1a4972b0e1cad209484085a 100644
 @@ -243,5 +243,11 @@ static int ksu_replace_policy_legacy(ksu_policydb_mutator mutate, void *arg)
- 	if (!READ_ONCE(live->len))
- 		return -EAGAIN;
+ 		if (!READ_ONCE(live->len))
+ 			return -EAGAIN;
  
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KSU_SUSFS)
-+	/* Preserve the original 5.4 policy before KernelSU's first policy update. */
-+	if (ksu_selinux_hide_snapshot_legacy())
-+		pr_warn_once("selinux_hide: continuing without the 5.4 compatibility snapshot\\n");
++		/* Preserve the original 5.4 policy before KernelSU's first policy update. */
++		if (ksu_selinux_hide_snapshot_legacy())
++			pr_warn_once("selinux_hide: continuing without the 5.4 compatibility snapshot\n");
 +#endif
 +
- 	next = kzalloc(sizeof(*next), GFP_KERNEL);
- 	old = kmalloc(sizeof(*old), GFP_KERNEL);
+ 		next = kzalloc(sizeof(*next), GFP_KERNEL);
+ 		old = kmalloc(sizeof(*old), GFP_KERNEL);
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index 6acac71..815eb68 100644
 --- a/kernel/selinux/selinux.c
