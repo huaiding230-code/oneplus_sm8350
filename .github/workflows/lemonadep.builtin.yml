@@ -1,13 +1,13 @@
-name: SukiSU 35106 builtin + SUSFS (No vendor image)
+name: SukiSU 35106 builtin + SUSFS (MAIN / Image only, no vendor)
 
 on:
   workflow_dispatch:
 
-run-name: SukiSU 35106 builtin full compile (No vendor image)
+run-name: OnePlus 9 Pro | SukiSU 35106 MAIN | Full kernel compile | Image only
 
 jobs:
   preflight:
-    name: Patch apply + config check (SukiSU 35106)
+    name: Preflight | Same 35106 source, Clang and kernel config as build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -27,6 +27,14 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
+      - name: Setup Google Clang r614150 (same compiler as build)
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
+          curl -fL --retry 3 --retry-delay 2 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C "$GITHUB_WORKSPACE/toolchain/clang"
+          echo "$GITHUB_WORKSPACE/toolchain/clang/bin" >> "$GITHUB_PATH"
+          test -x "$GITHUB_WORKSPACE/toolchain/clang/bin/clang"
+          "$GITHUB_WORKSPACE/toolchain/clang/bin/clang" --version
       - name: Apply kernel patch strictly
         run: |
           set -euo pipefail
@@ -46,8 +54,15 @@ jobs:
           cd "$KSU"
           patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           cd "$GITHUB_WORKSPACE/kernel_source"
-          ln -s ../KernelSU/kernel drivers/kernelsu
-          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          if [[ ! -e drivers/kernelsu ]]; then ln -s ../KernelSU/kernel drivers/kernelsu; fi
+          test -L drivers/kernelsu
+          test "$(readlink drivers/kernelsu)" = "../KernelSU/kernel"
+          KSU_KCONFIG='source "drivers/kernelsu/Kconfig"'
+          if ! grep -Fqx "$KSU_KCONFIG" drivers/Kconfig; then
+            test "$(grep -xc 'endmenu' drivers/Kconfig)" -eq 1
+            sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
+          test "$(grep -Fxc "$KSU_KCONFIG" drivers/Kconfig)" -eq 1
           test -L drivers/kernelsu
           grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "SUKISU_35106_PATCH_AND_WIRING=PASS"
@@ -56,14 +71,17 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
-          OUT="$GITHUB_WORKSPACE/preflight_out"
+          OUT="${GITHUB_WORKSPACE}/preflight_out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
+          test -f "$DEFCONFIG"
+
           cat << 'EOF' >> "$DEFCONFIG"
 
           # SukiSU / SUSFS
           CONFIG_RPS=y
           CONFIG_BOOT_CONFIG=y
           CONFIG_SECCOMP_FILTER=y
+          # SUS_MOUNT: hide fanotify mount IDs in /proc/<pid>/fdinfo.
           CONFIG_FANOTIFY=y
           CONFIG_KSU=y
           CONFIG_KSU_FEATURE_ADBROOT=y
@@ -84,28 +102,43 @@ jobs:
           # CONFIG_KPM is not set
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
+          # Phase 1: ZRAM LZ4 is selected by the kernel patch.
+          # Boot profile: CUBIC + pfifo_fast. BBR + FQ remains selectable at runtime.
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_CUBIC=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_CUBIC=y
+          # Keep FQ built-in for the runtime BBR profile; use pfifo_fast at boot with CUBIC.
           CONFIG_NET_SCH_FQ=y
           CONFIG_NET_SCH_DEFAULT=y
           CONFIG_DEFAULT_PFIFO_FAST=y
           EOF
-          make ARCH=arm64 O="$OUT" vendor/lahaina-qgki_defconfig
-          make ARCH=arm64 O="$OUT" olddefconfig
-          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y CONFIG_MODULES=y CONFIG_QCA_CLD_WLAN=m; do
-            grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }
-          done
+
+          MAKE_ARGS=(
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            CC=clang
+            KCFLAGS="-Wno-unused-function"
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            LOCALVERSION=-RONOVA
+            O="$OUT"
+          )
+
+          make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
+          make "${MAKE_ARGS[@]}" olddefconfig
+          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y CONFIG_MODULES=y CONFIG_QCA_CLD_WLAN=m; do grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }; done
           grep -qx 'CONFIG_DEFAULT_TCP_CONG="cubic"' "$OUT/.config" || { echo "TCP 默认拥塞算法必须保持 CUBIC"; exit 1; }
           grep -qx 'CONFIG_DEFAULT_PFIFO_FAST=y' "$OUT/.config" || { echo "开机默认队列必须为 pfifo_fast"; exit 1; }
           if grep -qx 'CONFIG_DEFAULT_FQ=y' "$OUT/.config"; then echo "开机默认队列不能是 FQ"; exit 1; fi
           if grep -qx 'CONFIG_KPM=y' "$OUT/.config"; then echo "KPM 必须保持禁用"; exit 1; fi
+
           echo "KERNEL_CONFIG_PREFLIGHT=PASS"
           echo "PREFLIGHT=PASS"
 
   build:
-    name: Build full kernel (Image artifact only, no vendor image)
+    name: MAIN | Full kernel compile + Image ZIP (no vendor partition image)
     needs: preflight
     runs-on: ubuntu-24.04
     defaults:
@@ -138,16 +171,22 @@ jobs:
       # 4. 拉取官方 Clang 工具链
       - name: "4. Setup Google Clang"
         run: |
-          mkdir -p toolchain/clang
-          curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
-          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
+          curl -fL --retry 3 --retry-delay 2 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C "$GITHUB_WORKSPACE/toolchain/clang"
+          echo "$GITHUB_WORKSPACE/toolchain/clang/bin" >> "$GITHUB_PATH"
+          test -x "$GITHUB_WORKSPACE/toolchain/clang/bin/clang"
+          "$GITHUB_WORKSPACE/toolchain/clang/bin/clang" --version
 
       # 5. Apply the complete kernel patch (including SELinux status and ZRAM changes).
       #    Keep patch context strict; no workflow-side source rewriting.
       - name: "5. Apply kernel patches"
         run: |
-          cd kernel_source
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel.patch"
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          test -s "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          echo "KERNEL_PATCH=PASS"
       # 6. Fetch the pinned SukiSU source and apply its patch.
       #    The symlink and Kconfig entry register KernelSU with the kernel build.
       - name: "6. Integrate SukiSU"
@@ -160,8 +199,9 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
           echo "Pinned SukiSU baseline: 35106 (025fc9e5609add390d7490c24d8a2afafaceff8e)"
 
+          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           cd "$KSU"
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
+          patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
 
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
@@ -171,9 +211,11 @@ jobs:
       # 7. Configure, prepare, build scripts, and compile the full kernel
       - name: "7. Configure and build kernel"
         run: |
-          cd kernel_source
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
           OUT="${GITHUB_WORKSPACE}/out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
+          test -f "$DEFCONFIG"
 
           cat << 'EOF' >> "$DEFCONFIG"
 
