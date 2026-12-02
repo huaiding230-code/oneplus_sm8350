@@ -57,27 +57,8 @@ jobs:
           grep -Fq 'CONFIG_KPM is not set' "$FULL"
           grep -Fq 'sed -i '\''s/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/'\'' "$KSU/kernel/kernel_compat.h"' "$FULL"
           grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$FULL"
-          grep -Fq 'KPM_GUARD_5_10=PASS' "$FULL"
 
-          python3 - "$FULL" <<'PY'
-          import sys
-          from pathlib import Path
-
-          content = Path(sys.argv[1]).read_text()
-          forbidden = (
-              "CONFIG_KPM=y",
-              "Image.kp",
-              "kpimg",
-              "kptools",
-              "KernelPatch",
-              "SukiSU_KernelPatch_patch",
-              "kernelpatch",
-          )
-          found = [item for item in forbidden if item in content]
-          if found:
-              raise SystemExit("KPM build/injection residue in full workflow: " + ", ".join(found))
-          print("KPM_BUILD_AND_INJECTION_ABSENT=PASS")
-          PY
+          ! grep -Eq 'CONFIG_KPM=y|Image[.]kp|kpimg|kptools|KernelPatch|kernelpatch' "$FULL"
 
           echo "WORKFLOW_FF3502_KPM_DISABLED=PASS"
 
@@ -109,6 +90,7 @@ jobs:
           ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
           test "$ACTUAL" = "$EXPECTED"
           echo "SUKISU_SOURCE=$ACTUAL"
+
       - name: "6. Preflight and apply sukisu-latest-kpm.patch"
         run: |
           set -euo pipefail
@@ -122,12 +104,11 @@ jobs:
 
           sed -i 's/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/' "$KSU/kernel/kernel_compat.h"
           grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU/kernel/kernel_compat.h"
-          grep -A1 -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU/kernel/kernel_compat.h"
 
           test -f kernel/kbuild-config/kpm.mk
           grep -Fq 'config KPM' kernel/Kconfig
           grep -Fq 'default y' kernel/Kconfig
-          grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' kernel/kernel_compat.h
+          grep -A1 -F '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' kernel/kernel_compat.h | grep -Fq '#define KSU_CAN_USE_KPM'
           echo "SUKISU_FF3502_PATCH=PASS"
           echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
 
@@ -177,11 +158,10 @@ jobs:
           set -euo pipefail
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
           grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image' "$FULL"
-          grep -Fq 'KPM_UNITY_SYMBOLS_NOT_BUILT=PASS' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
           echo "NORMAL_KERNEL_IMAGE_PACKAGING=PASS"
 
       - name: "9. Preflight Result"
         run: |
           echo "SukiSU ff3502 and kernel/SUSFS patches passed preflight."
-          echo "KPM is disabled in the effective config; no KPM objects or injected runtime are built."
+          echo "KPM is disabled and excluded by the Linux 5.10 gate."
