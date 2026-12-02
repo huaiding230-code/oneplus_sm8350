@@ -122,7 +122,7 @@ jobs:
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
-          git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
+          git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
           sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
