@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           KP="$GITHUB_WORKSPACE/kernelpatch"
 
-          make -C "$KP/kernel" clean
+          make -C "$KP/kernel" clean TARGET_COMPILE="$KP_TARGET_COMPILE"
           ANDROID=1 make -C "$KP/kernel" -j"$(nproc)" \
             TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg
 
