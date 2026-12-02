@@ -54,8 +54,8 @@ jobs:
           grep -Fq 'lemonadep.kernel-latest-kpm.patch' "$FULL"
           grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
-          grep -Fq 'sed -i '\''s/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/'\'' "$KSU/kernel/kernel_compat.h"' "$FULL"
-          grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$FULL"
+          grep -Fq -- '-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
+          grep -Fq -- '+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
 
           ! grep -Eq 'CONFIG_KPM=y|Image[.]kp|kpimg|kptools|KernelPatch|kernelpatch' "$FULL"
 
@@ -101,7 +101,6 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-          sed -i 's/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/' "$KSU/kernel/kernel_compat.h"
           grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU/kernel/kernel_compat.h"
 
           test -f kernel/kbuild-config/kpm.mk

@@ -698,3 +698,15 @@ index e625226..446a511 100644
  	if (!getenforce()) {
  		pr_info("SELinux permissive or disabled, apply rules!\n");
  	}
+diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+--- a/kernel/kernel_compat.h
++++ b/kernel/kernel_compat.h
+@@ -364,7 +364,7 @@
+  * runtime hooks. CPU spoof is not gated: cpu_spoof.c selects the kernel
+  * ABI it needs per version and works back to 3.4.
+  */
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #define KSU_CAN_USE_KPM
+ #endif
+ 
