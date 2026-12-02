@@ -123,10 +123,6 @@ jobs:
           git -C AnyKernel3 checkout --detach 911e62eea1f2a020a6785940e217ff025bca3bc2
           cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
           sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35106 builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
-          sed -i -e '/^device.name1=lemonade$/d' -e '/^device.name4=OnePlus9$/d' AnyKernel3/anykernel.sh
-          test "$(grep -Ec '^device.name[0-9]+=' AnyKernel3/anykernel.sh)" -eq 2
-          grep -qx 'device.name2=lemonadep' AnyKernel3/anykernel.sh
-          grep -qx 'device.name5=OnePlus9Pro' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder'
 
