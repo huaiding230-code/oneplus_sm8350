@@ -1,4 +1,4 @@
-name: SukiSU ff3502 builtin + SUSFS + KernelPatch KPM (Full Kernel Compile, Image Artifact)
+name: SukiSU ff3502 builtin + SUSFS (KPM disabled)
 
 on:
   workflow_dispatch:
@@ -32,78 +32,21 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 4. 获取与 SukiSU ABI v2 匹配的 KernelPatch 后端
-      - name: "4. Checkout KernelPatch KPM Backend"
-        uses: actions/checkout@v5
-        with:
-          repository: SukiSU-Nova/SukiSU_KernelPatch_patch
-          ref: 1c5b608916357ac86a94cc736e235db1fac4a29d
-          path: kernelpatch
-          submodules: recursive
-          fetch-depth: 1
-
-      # 5. 修复并检查构建工具链警告
-      - name: "5. Fix KernelPatch and host-tool build warnings"
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/fix-build-warnings.py "$GITHUB_WORKSPACE/kernelpatch" "$GITHUB_WORKSPACE/kernel_source"
-          git -C kernelpatch diff --check
-          git -C kernel_source diff --check
-
-      # 6. 安装 KernelPatch 构建依赖与 ARM64 裸机工具链
-      - name: "5. Setup KernelPatch Build Tools"
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y cmake g++ zlib1g-dev
-          TOOLCHAIN=arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf
-          curl -fL --retry 4 --retry-delay 3 \
-            "https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/${TOOLCHAIN}.tar.xz" \
-            -o "${TOOLCHAIN}.tar.xz"
-          tar -Jxf "${TOOLCHAIN}.tar.xz"
-          echo "KP_TARGET_COMPILE=${GITHUB_WORKSPACE}/${TOOLCHAIN}/bin/aarch64-none-elf-" >> "$GITHUB_ENV"
-
-      # 7. 编译 KernelPatch kpimg 与 kptools
-      - name: "6. Build KernelPatch Runtime"
-        run: |
-          set -euo pipefail
-          KP="$GITHUB_WORKSPACE/kernelpatch"
-
-          make -C "$KP/kernel" clean TARGET_COMPILE="$KP_TARGET_COMPILE"
-          ANDROID=1 make -C "$KP/kernel" -j"$(nproc)" \
-            TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg
-
-          test -s "$KP/kernel/kpimg"
-          test -s "$KP/kernel/kpimg.elf"
-          "$KP_TARGET_COMPILE"nm "$KP/kernel/kpimg.elf" | \
-            grep -Fq 'sukisu_kpm_supercall_install'
-
-          cmake -S "$KP/tools" -B "$KP/tools/build/linux" \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$KP/tools/build/linux" --parallel "$(nproc)"
-
-          KPT="$KP/tools/build/linux/kptools"
-          test -x "$KPT"
-          "$KPT" -l -k "$KP/kernel/kpimg" | tee "$GITHUB_WORKSPACE/kpimg-info.txt"
-          grep -Fq 'arch=arm64' "$GITHUB_WORKSPACE/kpimg-info.txt"
-          echo "KERNELPATCH_KPIMG_BUILD=PASS"
-          echo "KERNELPATCH_KPTOOLS_BUILD=PASS"
-
-      # 8. 配置 Google Clang
-      - name: "7. Setup Google Clang"
+      # 4. 配置 Google Clang
+      - name: "4. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
           curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 9. 应用内核补丁
-      - name: "8. Apply kernel patch"
+      # 5. 应用内核补丁
+      - name: "5. Apply kernel patch"
         run: |
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
 
-      # 10. 接入 SukiSU ff3502
-      - name: "9. Integrate SukiSU ff3502"
+      # 6. 接入 SukiSU ff3502
+      - name: "6. Integrate SukiSU ff3502"
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
@@ -119,18 +62,14 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 11. 配置、编译内核并注入 KernelPatch
-      - name: "10. Configure, Build and Patch Kernel Image"
+      # 7. 配置并编译内核（KPM 完全关闭）
+      - name: "7. Configure and Build Kernel Image"
         run: |
           set -euo pipefail
           cd kernel_source
           OUT="${GITHUB_WORKSPACE}/out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
-          KP="${GITHUB_WORKSPACE}/kernelpatch"
-          KPIMG="$KP/kernel/kpimg"
-          KPT="$KP/tools/build/linux/kptools"
           IMAGE="$OUT/arch/arm64/boot/Image"
-          PATCHED_IMAGE="$OUT/arch/arm64/boot/Image.kp"
 
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_RPS=y
@@ -151,9 +90,6 @@ jobs:
           CONFIG_KSU_SUSFS_ENABLE_LOG=y
           CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_DEBUG_KERNEL=y
-          CONFIG_KALLSYMS=y
-          CONFIG_KPM=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
           CONFIG_TCP_CONG_ADVANCED=y
@@ -178,42 +114,48 @@ jobs:
           )
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
+
+          # 此 SukiSU 版本的 KPM 配置默认开启，必须在 olddefconfig 前显式关闭。
+          scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
-          grep -qx "CONFIG_KPM=y" "$OUT/.config"
-          grep -qx "CONFIG_KALLSYMS=y" "$OUT/.config"
-          grep -qx "CONFIG_KALLSYMS_ALL=y" "$OUT/.config"
+
+          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
+          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
+            echo "::error::KPM is enabled in the final kernel configuration"
+            exit 1
+          fi
+
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
           test -s "$IMAGE"
-          test -x "$KPT"
-          test -s "$KPIMG"
 
-          "$KPT" -p -i "$IMAGE" -k "$KPIMG" -o "$PATCHED_IMAGE"
-          test -s "$PATCHED_IMAGE"
-          test "$(stat -c '%s' "$PATCHED_IMAGE")" -gt "$(stat -c '%s' "$IMAGE")"
+          # 确认 KPM 的实现目标文件没有进入内核输出目录。
+          if find "$OUT" -type f \( -name 'kpm.o' -o -path '*/extension/kpm/*.o' \) -print -quit | grep -q .; then
+            echo "::error::A KPM object file was built despite KPM being disabled"
+            exit 1
+          fi
 
-          "$KPT" -l -i "$PATCHED_IMAGE" | tee "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
-          grep -Fq 'patched=true' "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
-          grep -Fq 'arch=arm64' "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
-          echo "KERNELPATCH_IMAGE_INJECTION=PASS"
+          echo "KPM_CONFIG_DISABLED=PASS"
+          echo "KPM_OBJECTS_NOT_BUILT=PASS"
+          echo "KERNEL_BUILD=PASS"
 
-      # 12. 打包已注入 KernelPatch 的 AnyKernel3
-      - name: "11. Pack AnyKernel3 ZIP"
+      # 8. 打包普通内核 Image（不执行额外注入）
+      - name: "8. Pack AnyKernel3 ZIP"
         run: |
           set -euo pipefail
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
-          cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU ff3502 builtin + SUSFS + KernelPatch KPM for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU ff3502 builtin + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-KPM.zip" * -x README.md '*placeholder'
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-no-KPM.zip" * -x README.md '*placeholder'
 
-      # 13. 上传构建产物
-      - name: "12. Upload Kernel Artifact"
+      # 9. 上传构建产物
+      - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-ff3502-KPM-SUSFS-KernelPatch-full-kernel-Image
-          path: SukiSU-SUSFS-Kernel-OP9P-KPM.zip
+          name: SukiSU-ff3502-SUSFS-Kernel-full-no-KPM-Image
+          path: SukiSU-SUSFS-Kernel-OP9P-no-KPM.zip
           archive: false

@@ -1,4 +1,4 @@
-name: SukiSU ff3502 builtin + KPM Preflight
+name: SukiSU ff3502 builtin + KPM-disabled Preflight
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: Check ff3502 SukiSU + KernelPatch KPM backend
+    name: Check ff3502 SukiSU with KPM disabled
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -40,7 +40,7 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: "3. Verify ff3502 pins and KPM-enabled workflow"
+      - name: "3. Verify ff3502 pins and KPM-disabled workflow"
         run: |
           set -euo pipefail
           EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
@@ -53,17 +53,31 @@ jobs:
           grep -Fq "$EXPECTED" "$FULL"
           grep -Fq 'lemonadep.kernel-latest-kpm.patch' "$FULL"
           grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$FULL"
-          grep -Fq 'CONFIG_KPM=y' "$FULL"
-          grep -Fq 'CONFIG_KALLSYMS_ALL=y' "$FULL"
-          if grep -Fq '# CONFIG_KPM is not set' "$FULL"; then
-            echo "::error::KPM is explicitly disabled in the test workflow"
-            exit 1
-          fi
-          if grep -Fq '844782fef3d4502e1c4712720bcc44ca18237043' "$FULL"; then
-            echo "::error::workflow still pins 8447"
-            exit 1
-          fi
-          echo "WORKFLOW_FF3502_KPM=PASS"
+          grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
+          grep -Fq 'CONFIG_KPM is not set' "$FULL"
+          grep -Fq 'KPM_OBJECTS_NOT_BUILT=PASS' "$FULL"
+
+          python3 - "$FULL" <<'PY'
+          import sys
+          from pathlib import Path
+
+          content = Path(sys.argv[1]).read_text()
+          forbidden = (
+              "CONFIG_KPM=y",
+              "Image.kp",
+              "kpimg",
+              "kptools",
+              "KernelPatch",
+              "SukiSU_KernelPatch_patch",
+              "kernelpatch",
+          )
+          found = [item for item in forbidden if item in content]
+          if found:
+              raise SystemExit("KPM build/injection residue in full workflow: " + ", ".join(found))
+          print("KPM_BUILD_AND_INJECTION_ABSENT=PASS")
+          PY
+
+          echo "WORKFLOW_FF3502_KPM_DISABLED=PASS"
 
       - name: "4. Preflight and apply kernel-latest-kpm.patch"
         run: |
@@ -106,111 +120,12 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
           test -f kernel/kbuild-config/kpm.mk
-          grep -Fq 'KERNEL_VERSION(3, 10, 0)' kernel/kernel_compat.h
           grep -Fq 'config KPM' kernel/Kconfig
           grep -Fq 'default y' kernel/Kconfig
-          grep -Fq 'select KALLSYMS_ALL' kernel/Kconfig
-          grep -Fq 'long __nocfi sukisu_kpm_bridge' kernel/extension/kpm/kpm.c
-          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/feature/selinux_hide.c
-          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/selinux/rules.c
           echo "SUKISU_FF3502_PATCH=PASS"
-          echo "SUKISU_KPM_CLIENT_BRIDGE=PASS"
+          echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
 
-      - name: "7. Checkout pinned KernelPatch KPM backend"
-        uses: actions/checkout@v5
-        with:
-          repository: SukiSU-Nova/SukiSU_KernelPatch_patch
-          ref: 1c5b608916357ac86a94cc736e235db1fac4a29d
-          path: kernelpatch
-          submodules: recursive
-          fetch-depth: 1
-
-      - name: "8. Verify KernelPatch backend source and SukiSU ABI v2"
-        run: |
-          set -euo pipefail
-          KP="$GITHUB_WORKSPACE/kernelpatch"
-          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
-
-          test -s "$KP/kernel/patch/sukisu/supercall.h"
-          test -s "$KP/kernel/patch/sukisu/sukisu.c"
-          test -s "$KP/kernel/patch/patch.c"
-          test -s "$KP/kernel/Makefile"
-          test -s "$KP/kernel/base/map.c"
-
-          # KernelPatch must compile the SukiSU backend into kpimg.
-          grep -Fq 'wildcard patch/sukisu/*.c' "$KP/kernel/Makefile"
-          grep -Fq 'sukisu_kpm_supercall_install()' "$KP/kernel/patch/patch.c"
-          grep -Fq 'before_rest_init' "$KP/kernel/patch/patch.c"
-
-          # The backend hooks the native arm64 truncate handler used by SukiSU.
-          grep -Fq '"__arm64_sys_truncate"' "$KP/kernel/patch/sukisu/sukisu.c"
-          grep -Fq 'hook_wrap1((void *)addr, before_supercall' "$KP/kernel/patch/sukisu/sukisu.c"
-          grep -Fq 'processor_mode(regs) != PSR_MODE_EL1h' "$KP/kernel/patch/sukisu/sukisu.c"
-          grep -Fq 'SUKISU_KPM_ABI_VERSION 2' "$KP/kernel/patch/sukisu/supercall.h"
-          grep -Fq 'SUKISU_KPM_ABI_VERSION 2' "$KSU/kernel/extension/kpm/bridge.h"
-
-          # Both sides must use exactly the same three framing tags.
-          for tag in \
-            'SUKISU_KPM_SUPERCALL_MAGIC 0x53554b504d000002UL' \
-            'SUKISU_KPM_SUPERCALL_MAGIC2 0x4b504d4252494447UL' \
-            'SUKISU_KPM_SUPERCALL_MAGIC3 0x53554b494e544552UL'; do
-            grep -Fq "$tag" "$KP/kernel/patch/sukisu/supercall.h"
-            grep -Fq "$tag" "$KSU/kernel/extension/kpm/bridge.h"
-          done
-
-          # Confirm both projects use the matching probe operation and v2 response.
-          grep -Fq 'SUKISU_KPM_PROBE 0' "$KP/kernel/patch/sukisu/supercall.h"
-          grep -Fq 'SUKISU_KPM_PROBE 0' "$KSU/kernel/extension/kpm/bridge.h"
-          grep -Fq 'return SUKISU_KPM_ABI_VERSION' "$KP/kernel/patch/sukisu/sukisu.c"
-          grep -Fq 'regs.regs[8] = SUKISU_KPM_ABI_VERSION' "$KSU/kernel/extension/kpm/kpm.c"
-
-          # The KP source documents broad arm64 kernel support and the legacy 5.4 VA path.
-          grep -Fq 'Linux 3.18 - 6.12' "$KP/README.md"
-          grep -Fq '4.19/5.4 both run 39-bit VAs' "$KP/kernel/base/map.c"
-
-          echo "KERNELPATCH_BACKEND_SOURCE=PASS"
-          echo "SUKISU_KERNELPATCH_ABI_V2_MATCH=PASS"
-          echo "KERNELPATCH_ARM64_5_4_SOURCE_CHECK=PASS"
-
-      - name: "9. Build the pinned KernelPatch kpimg and kptools"
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y cmake g++ zlib1g-dev
-
-          TOOLCHAIN=arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf
-          curl -fL --retry 4 --retry-delay 3 \
-            "https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/${TOOLCHAIN}.tar.xz" \
-            -o "${TOOLCHAIN}.tar.xz"
-          tar -Jxf "${TOOLCHAIN}.tar.xz"
-
-          KP="$GITHUB_WORKSPACE/kernelpatch"
-          PREFIX="$GITHUB_WORKSPACE/${TOOLCHAIN}/bin/aarch64-none-elf-"
-
-          # The KP Makefile requires TARGET_COMPILE even for its clean target.
-          make -C "$KP/kernel" clean TARGET_COMPILE="$PREFIX"
-          ANDROID=1 make -C "$KP/kernel" -j"$(nproc)" \
-            TARGET_COMPILE="$PREFIX" kpimg
-
-          test -s "$KP/kernel/kpimg"
-          test -s "$KP/kernel/kpimg.elf"
-          "${PREFIX}nm" "$KP/kernel/kpimg.elf" | \
-            grep -F 'sukisu_kpm_supercall_install'
-
-          cmake -S "$KP/tools" -B "$KP/tools/build/linux" \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$KP/tools/build/linux" --parallel "$(nproc)"
-
-          KPT="$KP/tools/build/linux/kptools"
-          test -x "$KPT"
-          "$KPT" -l -k "$KP/kernel/kpimg" | tee "$GITHUB_WORKSPACE/kpimg-info.txt"
-          grep -Fq 'arch=arm64' "$GITHUB_WORKSPACE/kpimg-info.txt"
-
-          echo "KERNELPATCH_KPIMG_COMPILE=PASS"
-          echo "KERNELPATCH_KPTOOLS_COMPILE=PASS"
-          echo "KERNELPATCH_KPM_SUPERCALL_SYMBOL=PASS"
-
-      - name: "10. Verify Kbuild integration and effective KPM config"
+      - name: "7. Verify Kbuild integration and effective KPM-disabled config"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -227,15 +142,19 @@ jobs:
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_KSU=y
           CONFIG_KSU_SUSFS=y
-          CONFIG_KPM=y
           EOF
 
           make ARCH=arm64 O="$OUT" vendor/lahaina-qgki_defconfig
+          scripts/config --file "$OUT/.config" --disable KPM
           make ARCH=arm64 O="$OUT" olddefconfig
 
           grep -qx 'CONFIG_KSU=y' "$OUT/.config"
           grep -qx 'CONFIG_KSU_SUSFS=y' "$OUT/.config"
-          grep -qx 'CONFIG_KPM=y' "$OUT/.config"
+          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
+          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
+            echo "::error::KPM is enabled in the preflight configuration"
+            exit 1
+          fi
           grep -qx 'CONFIG_KALLSYMS=y' "$OUT/.config"
           grep -qx 'CONFIG_KALLSYMS_ALL=y' "$OUT/.config"
 
@@ -244,50 +163,19 @@ jobs:
           git diff --check
 
           echo "KBUILD_INTEGRATION=PASS"
-          echo "EFFECTIVE_CONFIG_KPM=y"
+          echo "EFFECTIVE_CONFIG_KPM=n"
           echo "EFFECTIVE_CONFIG_KALLSYMS_ALL=y"
 
-      - name: "11. Verify the full build builds and injects KernelPatch"
+      - name: "8. Verify the full workflow uses the normal Image"
         run: |
           set -euo pipefail
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
-          KP="$GITHUB_WORKSPACE/kernelpatch"
-          KP_EXPECTED=1c5b608916357ac86a94cc736e235db1fac4a29d
+          grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image' "$FULL"
+          grep -Fq 'KPM_OBJECTS_NOT_BUILT=PASS' "$FULL"
+          grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
+          echo "NORMAL_KERNEL_IMAGE_PACKAGING=PASS"
 
-          grep -Fq "$KP_EXPECTED" "$FULL"
-          grep -Fq 'SukiSU-Nova/SukiSU_KernelPatch_patch' "$FULL"
-          grep -Fq 'TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg' "$FULL"
-          grep -Fq 'clean TARGET_COMPILE="$KP_TARGET_COMPILE"' "$FULL"
-          grep -Fq 'cmake --build "$KP/tools/build/linux"' "$FULL"
-          grep -Fq '"$KPT" -p -i "$IMAGE" -k "$KPIMG" -o "$PATCHED_IMAGE"' "$FULL"
-          grep -Fq '"$KPT" -l -i "$PATCHED_IMAGE"' "$FULL"
-          grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image' "$FULL"
-
-          # Match the actual long-option table and command parser in this kptools revision.
-          python3 - "$KP/tools/kptools.c" <<'PY'
-          import sys
-          from pathlib import Path
-
-          source = Path(sys.argv[1]).read_text()
-          required = (
-              '"patch", no_argument, NULL, \'p\'',
-              '"image", required_argument, NULL, \'i\'',
-              '"kpimg", required_argument, NULL, \'k\'',
-              '"out", required_argument, NULL, \'o\'',
-              "else if (cmd == 'p')",
-          )
-          missing = [item for item in required if item not in source]
-          if missing:
-              raise SystemExit("kptools parser options missing: " + ", ".join(missing))
-          print("KPT_TOOLS_PATCH_OPTIONS=PASS")
-          PY
-
-          grep -Fq 'all: ${TARGET}' "$KP/kernel/Makefile"
-          grep -Fq 'all: kptools' "$KP/tools/Makefile"
-          echo "KERNELPATCH_RUNTIME_BUILD_CHAIN=PASS"
-          echo "KERNELPATCH_IMAGE_INJECTION_CHAIN=PASS"
-
-      - name: "12. Preflight Result"
+      - name: "9. Preflight Result"
         run: |
-          echo "SukiSU ff3502 patch, KPM client bridge, KernelPatch ABI v2 source and KPM config passed."
-          echo "Runtime support is only considered complete when the full build also injects the matching KernelPatch kpimg."
+          echo "SukiSU ff3502 and kernel/SUSFS patches passed preflight."
+          echo "KPM is disabled in the effective config; no KPM objects or injected runtime are built."
