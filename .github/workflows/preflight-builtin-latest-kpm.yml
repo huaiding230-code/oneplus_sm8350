@@ -209,25 +209,30 @@ jobs:
           echo "EFFECTIVE_CONFIG_KPM=y"
           echo "EFFECTIVE_CONFIG_KALLSYMS_ALL=y"
 
-      - name: "10. Verify the full build actually injects KernelPatch"
+      - name: "10. Verify the full build builds and injects KernelPatch"
         run: |
           set -euo pipefail
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
           KP_EXPECTED=1c5b608916357ac86a94cc736e235db1fac4a29d
 
-          # A KPM-capable final Image needs the matching KP kpimg runtime.
-          # Merely setting CONFIG_KPM=y or compiling SukiSU's client bridge is insufficient.
-          if ! grep -Fq "$KP_EXPECTED" "$FULL" ||
-             ! grep -Fq 'SukiSU-Nova/SukiSU_KernelPatch_patch' "$FULL" ||
-             ! grep -Fq 'kpimg' "$FULL" ||
-             ! grep -Eq 'kptools|patch_android' "$FULL"; then
-            echo "::error::KPM runtime backend is not integrated into the full build workflow."
-            echo "::error::The workflow must build/use the pinned KernelPatch kpimg and patch the final kernel/boot image with its patching tool."
-            echo "::error::With the current workflow, CONFIG_KPM=y only builds the SukiSU-side bridge; the manager can still report KPM NOT_SUPPORTED."
-            exit 1
-          fi
+          grep -Fq "$KP_EXPECTED" "$FULL"
+          grep -Fq 'SukiSU-Nova/SukiSU_KernelPatch_patch' "$FULL"
+          grep -Fq 'TARGET_COMPILE="$KP_TARGET_COMPILE" hdr kpimg' "$FULL"
+          grep -Fq 'cmake --build "$KP/tools/build/linux"' "$FULL"
+          grep -Fq '"$KPT" -p -i "$IMAGE" -k "$KPIMG" -o "$PATCHED_IMAGE"' "$FULL"
+          grep -Fq '"$KPT" -l -i "$PATCHED_IMAGE"' "$FULL"
+          grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image' "$FULL"
 
-          echo "KERNELPATCH_RUNTIME_IN_FULL_WORKFLOW=PASS"
+          grep -Eq '^hdr[[:space:]]*:' "$GITHUB_WORKSPACE/kernelpatch/kernel/Makefile"
+          grep -Fq 'all: ${TARGET}' "$GITHUB_WORKSPACE/kernelpatch/kernel/Makefile"
+          grep -Fq 'all: kptools' "$GITHUB_WORKSPACE/kernelpatch/tools/Makefile"
+          grep -Fq '"-p", no_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
+          grep -Fq '"-i", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
+          grep -Fq '"-k", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
+          grep -Fq '"-o", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
+
+          echo "KERNELPATCH_RUNTIME_BUILD_CHAIN=PASS"
+          echo "KERNELPATCH_IMAGE_INJECTION_CHAIN=PASS"
 
       - name: "11. Preflight Result"
         run: |
