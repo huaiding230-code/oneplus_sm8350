@@ -452,8 +452,7 @@ index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21
  			ksu_selinux_hide_running = true;
 +#endif
  	} else {
--		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
-+		pr_warn_once("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
+ 		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
  	}
 @@ -874,8 +1070,12 @@
  	WRITE_ONCE(ksu_selinux_hide_enabled, enable);
@@ -943,8 +942,10 @@ index d171463..8990e11 100644
  		if (invert) {
  			if (perm)
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bfe927b4d7 100644
-@@ -7,7 +7,7 @@
+index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..a0ee6906f7e9321f548a46c043da36b50831269d 100644
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -7,7 +7,7 @@ struct ksu_driver_context {
  static int anon_ksu_release(struct inode *inode, struct file *filp)
  {
  	kfree(filp->private_data);
@@ -953,7 +954,7 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
  	return 0;
  }
  
-@@ -55,7 +55,7 @@
+@@ -55,7 +55,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long
  	}
  
  	fd_install(fd, filp);
@@ -961,8 +962,8 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
 +	pr_info_once("ksu fd installed: %d for pid %d\n", fd, current->pid);
  	return fd;
  }
-
-@@ -179,9 +179,16 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+ 
+@@ -179,11 +179,18 @@
  	void __user *arg4 = (void __user *)*arg;
  
  	if (magic2 == KSU_INSTALL_MAGIC2) {
@@ -982,3 +983,5 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
 -			pr_err("install ksu fd reply err\n");
 +			pr_err_once("install ksu fd reply err\n");
  			ksu_close_fd(fd);
+ 		}
+ 
