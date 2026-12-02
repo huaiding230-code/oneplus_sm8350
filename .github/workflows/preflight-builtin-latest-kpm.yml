@@ -123,7 +123,7 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-# Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
+          # Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
           python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
           import re
           import sys
