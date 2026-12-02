@@ -2,7 +2,7 @@ diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_
 index 6c673a8..545c9b1 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
 +++ b/kernel/extension/dynamic_sig_fallback.c
-@@ -73,7 +73,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+@@ -83,7 +83,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
      struct fb_dir_ctx *c = container_of(ctx, struct fb_dir_ctx, ctx);
      char dirpath[DATA_PATH_LEN];
  
@@ -903,7 +903,7 @@ diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index 6acac71..815eb68 100644
 --- a/kernel/selinux/selinux.c
 +++ b/kernel/selinux/selinux.c
-@@ -334,7 +334,7 @@ bool susfs_is_current_zygote_next_domain(void)
+@@ -337,7 +337,7 @@ bool susfs_is_current_zygote_next_domain(void)
  
  bool susfs_is_current_ksu_domain(void)
  {

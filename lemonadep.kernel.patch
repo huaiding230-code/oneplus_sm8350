@@ -8315,7 +8315,7 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
  			mbox_send_message(glink->mbox_chan, NULL);
  			mbox_client_txdone(glink->mbox_chan, 0);
  			break;
-@@ -1364,13 +1429,30 @@
+@@ -1364,13 +1429,29 @@
  			break;
  		}
  
@@ -8338,7 +8338,6 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
 +	 * for complete non-IPCRTR messages and other protocol errors.
 +	 */
 +	if (should_wake && (wake_for_other || (ret && ret != -EAGAIN))) {
-+		pr_info("%s: %d triggered %s\n", __func__, irq, glink->irqname);
 +		pm_system_wakeup();
 +	}
 +
