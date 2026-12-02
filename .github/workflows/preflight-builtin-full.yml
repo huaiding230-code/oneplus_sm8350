@@ -1,4 +1,4 @@
-name: SukiSU 35106 builtin + SUSFS Preflight
+name: SukiSU builtin + SUSFS Preflight
 
 on:
   workflow_dispatch:
@@ -10,19 +10,17 @@ on:
       - 'lemonadep.sukisu.patch'
       - '.github/workflows/preflight-builtin-full.yml'
       - '.github/workflows/lemonadep.builtin.yml'
-      - '.github/workflows/lemonadep.builtin.full.yml'
-      - '.github/workflows/lemonadep.builtin.vendor.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: builtin-35106-patch-preflight-${{ github.ref }}
+  group: builtin-patch-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: Check patches and AnyKernel3 packages
+    name: Check builtin patches and AnyKernel3 package
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -54,7 +52,7 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           echo "KERNEL_PATCH=PASS"
 
-      # 4. 拉取固定 SukiSU 35106 并检查补丁
+      # 4. 拉取固定 SukiSU 源码并检查补丁
       - name: "4. Preflight - Check SukiSU patch"
         run: |
           set -euo pipefail
@@ -67,9 +65,9 @@ jobs:
           test -s "$PATCH"
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
-          echo "SUKISU_35106_PATCH=PASS"
+          echo "SUKISU_PATCH=PASS"
 
-      # 5. 签出工作流固定使用的 AnyKernel3
+      # 5. 签出 builtin 工作流固定使用的 AnyKernel3
       - name: "5. Checkout pinned AnyKernel3"
         uses: actions/checkout@v5
         with:
@@ -78,100 +76,53 @@ jobs:
           path: AnyKernel3
           fetch-depth: 1
 
-      # 6. 预检三种刷机包打包流程
-      - name: "6. Preflight - Pack and verify AnyKernel3 ZIPs"
+      # 6. 按 builtin 工作流方式打包并检查 ZIP
+      - name: "6. Preflight - Pack and verify builtin ZIP"
         run: |
           set -euo pipefail
 
           AK3="$GITHUB_WORKSPACE/AnyKernel3"
           STAGE="$GITHUB_WORKSPACE/preflight_stage"
           ARTIFACTS="$GITHUB_WORKSPACE/preflight_artifacts"
+          ARCHIVE="$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-SukiSU-SUSFS-Kernel-Lineage-OP9P.zip"
+
           mkdir -p "$STAGE" "$ARTIFACTS"
+          cp -a "$AK3/." "$STAGE/"
+          printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL KERNEL IMAGE' > "$STAGE/Image"
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin + SUSFS for OnePlus 9 Pro/' "$STAGE/anykernel.sh"
 
-          pack_basic() {
-            local variant="$1"
-            local archive="$2"
-            local kernel_string="$3"
-            local dir="$STAGE/$variant"
-
-            mkdir -p "$dir"
-            cp -a "$AK3/." "$dir/"
-            printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL KERNEL IMAGE' > "$dir/Image"
-            sed -i "s|^kernel[.]string=.*|kernel.string=$kernel_string|" "$dir/anykernel.sh"
-            (
-              cd "$dir"
-              zip -r9 "$ARTIFACTS/$archive" * -x README.md '*placeholder'
-            )
-          }
-
-          # 普通 builtin 包
-          pack_basic basic PRE-FLIGHT-DO-NOT-FLASH-builtin.zip             "SukiSU builtin + SUSFS for OnePlus 9 Pro"
-
-          # Full Image 包
-          pack_basic full PRE-FLIGHT-DO-NOT-FLASH-full.zip             "SukiSU 35106 builtin + SUSFS for OnePlus 9 Pro"
-
-          # Vendor_dlkm + vendor_boot 包：复用 vendor 工作流的打包修改
-          VENDOR="$STAGE/vendor"
-          mkdir -p "$VENDOR/vendor_ramdisk/ramdisk/lib/modules"
-          cp -a "$AK3/." "$VENDOR/"
-          printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL KERNEL IMAGE' > "$VENDOR/Image"
-          printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL VENDOR_DLKM IMAGE' > "$VENDOR/vendor_dlkm.img"
-          printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL MODULE' > "$VENDOR/vendor_ramdisk/ramdisk/lib/modules/preflight-dummy.ko"
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("preflight_stage/vendor/anykernel.sh")
-          s = p.read_text().replace(
-              "kernel.string=blu_spark Kernel with SukiSU Ultra + SUSFS for OnePlus 9 Series",
-              "kernel.string=SukiSU 35106 builtin + SUSFS (vendor_dlkm + vendor_boot) for OnePlus 9 Pro",
-          )
-          old = "dump_boot;\n\nwrite_boot;\n## end boot install"
-          new = (
-              "dump_boot;\n\nwrite_boot;\n\n"
-              "# Update vendor_boot v3 Recovery ramdisk without replacing its original contents.\n"
-              "BLOCK=/dev/block/bootdevice/by-name/vendor_boot;\n"
-              "RAMDISK_COMPRESSION=auto;\n"
-              "reset_ak;\n"
-              "dump_boot;\n"
-              "write_boot;\n"
-              "## end boot install"
-          )
-          if old not in s:
-              raise RuntimeError("AnyKernel3 boot install 区块不匹配")
-          p.write_text(s.replace(old, new, 1))
-          PY
+          test "$(grep -Ec '^kernel[.]string=' "$STAGE/anykernel.sh")" -eq 1
+          grep -qx 'device.name2=lemonadep' "$STAGE/anykernel.sh"
+          grep -qx 'device.name5=OnePlus9Pro' "$STAGE/anykernel.sh"
+          if grep -Eq '^device.name(1=lemonade|4=OnePlus9)$' "$STAGE/anykernel.sh"; then
+            echo "AK3 中仍有一加 9 设备识别项"
+            exit 1
+          fi
 
           (
-            cd "$VENDOR"
-            zip -r9 "$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-vendor.zip" * -x README.md '*placeholder'
+            cd "$STAGE"
+            zip -r9 "$ARCHIVE" * -x README.md '*placeholder'
           )
 
-          # 检查 ZIP 完整性、设备识别项和各包必需文件
-          for archive in "$ARTIFACTS"/*.zip; do
-            zip -T "$archive"
-            unzip -p "$archive" anykernel.sh | grep -qx 'device.name2=lemonadep'
-            unzip -p "$archive" anykernel.sh | grep -qx 'device.name5=OnePlus9Pro'
-            if unzip -p "$archive" anykernel.sh | grep -Eq '^device.name(1=lemonade|4=OnePlus9)$'; then
-              echo "发现不应支持的一加 9 设备识别项: $archive"
-              exit 1
-            fi
-            unzip -Z1 "$archive" | grep -qx 'Image'
-          done
+          zip -T "$ARCHIVE"
+          unzip -Z1 "$ARCHIVE" | grep -qx 'Image'
+          unzip -Z1 "$ARCHIVE" | grep -qx 'anykernel.sh'
+          unzip -p "$ARCHIVE" anykernel.sh | grep -qx 'device.name2=lemonadep'
+          unzip -p "$ARCHIVE" anykernel.sh | grep -qx 'device.name5=OnePlus9Pro'
+          if unzip -p "$ARCHIVE" anykernel.sh | grep -Eq '^device.name(1=lemonade|4=OnePlus9)$'; then
+            echo "打包后的 ZIP 仍包含一加 9 设备识别项"
+            exit 1
+          fi
 
-          unzip -Z1 "$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-vendor.zip" | grep -qx 'vendor_dlkm.img'
-          unzip -Z1 "$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-vendor.zip" | grep -qx 'vendor_ramdisk/ramdisk/lib/modules/preflight-dummy.ko'
-          unzip -p "$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-vendor.zip" anykernel.sh | grep -q '^BLOCK=/dev/block/bootdevice/by-name/vendor_boot;$'
+          test "$(find "$ARTIFACTS" -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 1
+          echo "BUILTIN_AK3_PACKAGE=PASS"
 
-          test "$(find "$ARTIFACTS" -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 3
-          echo "ANYKERNEL3_PACKAGES=PASS"
-
-      # 7. 上传预检 ZIP（占位镜像，不可刷入）
-      - name: "7. Preflight - Upload package artifacts"
+      # 7. 上传 builtin 预检 ZIP（占位镜像，不可刷入）
+      - name: "7. Preflight - Upload builtin package"
         uses: actions/upload-artifact@v7
         with:
-          name: DO-NOT-FLASH-preflight-packages-${{ github.run_number }}
-          path: preflight_artifacts/*.zip
+          name: DO-NOT-FLASH-builtin-preflight-${{ github.run_number }}
+          path: preflight_artifacts/PRE-FLIGHT-DO-NOT-FLASH-SukiSU-SUSFS-Kernel-Lineage-OP9P.zip
           if-no-files-found: error
           retention-days: 1
           archive: false
@@ -179,4 +130,4 @@ jobs:
       # 8. 汇总
       - name: "8. Preflight Result"
         run: |
-          echo "Kernel patch, SukiSU patch, AnyKernel3 ZIP packaging and artifact upload all passed."
+          echo "Builtin kernel patch, SukiSU patch, AnyKernel3 ZIP packaging and artifact upload all passed."
