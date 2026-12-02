@@ -217,13 +217,12 @@ jobs:
 
           grep -Fq "$KP_EXPECTED" "$FULL"
           grep -Fq 'SukiSU-Nova/SukiSU_KernelPatch_patch' "$FULL"
-          grep -Fq 'TARGET_COMPILE="$KP_TARGET_COMPILE" hdr kpimg' "$FULL"
+          grep -Fq 'TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg' "$FULL"
           grep -Fq 'cmake --build "$KP/tools/build/linux"' "$FULL"
           grep -Fq '"$KPT" -p -i "$IMAGE" -k "$KPIMG" -o "$PATCHED_IMAGE"' "$FULL"
           grep -Fq '"$KPT" -l -i "$PATCHED_IMAGE"' "$FULL"
           grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image' "$FULL"
 
-          grep -Eq '^hdr[[:space:]]*:' "$GITHUB_WORKSPACE/kernelpatch/kernel/Makefile"
           grep -Fq 'all: ${TARGET}' "$GITHUB_WORKSPACE/kernelpatch/kernel/Makefile"
           grep -Fq 'all: kptools' "$GITHUB_WORKSPACE/kernelpatch/tools/Makefile"
           grep -Fq '"-p", no_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
