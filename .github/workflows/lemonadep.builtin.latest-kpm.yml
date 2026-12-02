@@ -1,4 +1,4 @@
-name: SukiSU ff3502 builtin + SUSFS + KPM (Full Kernel Compile, Image Artifact)
+name: SukiSU ff3502 builtin + SUSFS + KernelPatch KPM (Full Kernel Compile, Image Artifact)
 
 on:
   workflow_dispatch:
@@ -32,25 +32,77 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 4. 配置 Clang 工具链
-      - name: "4. Setup Google Clang"
+      # 4. 获取与 SukiSU ABI v2 匹配的 KernelPatch 后端
+      - name: "4. Checkout KernelPatch KPM Backend"
+        uses: actions/checkout@v5
+        with:
+          repository: SukiSU-Nova/SukiSU_KernelPatch_patch
+          ref: 1c5b608916357ac86a94cc736e235db1fac4a29d
+          path: kernelpatch
+          submodules: recursive
+          fetch-depth: 1
+
+      # 5. 安装 KernelPatch 构建依赖与 ARM64 裸机工具链
+      - name: "5. Setup KernelPatch Build Tools"
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake g++ zlib1g-dev
+          TOOLCHAIN=arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf
+          curl -fL --retry 4 --retry-delay 3 \
+            "https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/${TOOLCHAIN}.tar.xz" \
+            -o "${TOOLCHAIN}.tar.xz"
+          tar -Jxf "${TOOLCHAIN}.tar.xz"
+          echo "KP_TARGET_COMPILE=${GITHUB_WORKSPACE}/${TOOLCHAIN}/bin/aarch64-none-elf-" >> "$GITHUB_ENV"
+
+      # 6. 编译 KernelPatch kpimg 与 kptools
+      - name: "6. Build KernelPatch Runtime"
+        run: |
+          set -euo pipefail
+          KP="$GITHUB_WORKSPACE/kernelpatch"
+
+          make -C "$KP/kernel" clean
+          ANDROID=1 make -C "$KP/kernel" -j"$(nproc)" \
+            TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg
+
+          test -s "$KP/kernel/kpimg"
+          test -s "$KP/kernel/kpimg.elf"
+          "$KP_TARGET_COMPILE"nm "$KP/kernel/kpimg.elf" | \
+            grep -Fq 'sukisu_kpm_supercall_install'
+
+          cmake -S "$KP/tools" -B "$KP/tools/build/linux" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$KP/tools/build/linux" --parallel "$(nproc)"
+
+          KPT="$KP/tools/build/linux/kptools"
+          test -x "$KPT"
+          "$KPT" -l -k "$KP/kernel/kpimg" | tee "$GITHUB_WORKSPACE/kpimg-info.txt"
+          grep -Fq 'arch=arm64' "$GITHUB_WORKSPACE/kpimg-info.txt"
+          echo "KERNELPATCH_KPIMG_BUILD=PASS"
+          echo "KERNELPATCH_KPTOOLS_BUILD=PASS"
+
+      # 7. 配置 Google Clang
+      - name: "7. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
-          curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 应用内核补丁
-      - name: "5. Apply kernel patch"
+      # 8. 应用内核补丁
+      - name: "8. Apply kernel patch"
         run: |
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
 
-      # 6. 接入 SukiSU
-      - name: "6. Integrate SukiSU 8447"
+      # 9. 接入 SukiSU ff3502
+      - name: "9. Integrate SukiSU ff3502"
         run: |
+          set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
-          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git ff3502b14d701d4151d8d77caa8360ceca1a1967
+          git -C "$KSU" fetch --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            ff3502b14d701d4151d8d77caa8360ceca1a1967
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
           cd "$KSU"
@@ -59,12 +111,18 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 7. 配置并编译内核
-      - name: "7. Configure and build kernel"
+      # 10. 配置、编译内核并注入 KernelPatch
+      - name: "10. Configure, Build and Patch Kernel Image"
         run: |
+          set -euo pipefail
           cd kernel_source
           OUT="${GITHUB_WORKSPACE}/out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
+          KP="${GITHUB_WORKSPACE}/kernelpatch"
+          KPIMG="$KP/kernel/kpimg"
+          KPT="$KP/tools/build/linux/kptools"
+          IMAGE="$OUT/arch/arm64/boot/Image"
+          PATCHED_IMAGE="$OUT/arch/arm64/boot/Image.kp"
 
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_RPS=y
@@ -120,20 +178,34 @@ jobs:
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
-      # 8. 打包 AnyKernel3
-      - name: "8. Pack AnyKernel3 ZIP"
+          test -s "$IMAGE"
+          test -x "$KPT"
+          test -s "$KPIMG"
+
+          "$KPT" -p -i "$IMAGE" -k "$KPIMG" -o "$PATCHED_IMAGE"
+          test -s "$PATCHED_IMAGE"
+          test "$(stat -c '%s' "$PATCHED_IMAGE")" -gt "$(stat -c '%s' "$IMAGE")"
+
+          "$KPT" -l -i "$PATCHED_IMAGE" | tee "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
+          grep -Fq 'patched=true' "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
+          grep -Fq 'arch=arm64' "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
+          echo "KERNELPATCH_IMAGE_INJECTION=PASS"
+
+      # 11. 打包已注入 KernelPatch 的 AnyKernel3
+      - name: "11. Pack AnyKernel3 ZIP"
         run: |
+          set -euo pipefail
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
-          cp "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU ff3502 builtin + SUSFS + KPM for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU ff3502 builtin + SUSFS + KernelPatch KPM for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "$GITHUB_WORKSPACE/SukiSU-SUSFS-Kernel-OP9P.zip" * -x README.md '*placeholder'
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-KPM.zip" * -x README.md '*placeholder'
 
-      # 9. 上传构建产物
-      - name: "9. Upload Kernel Artifact"
+      # 12. 上传构建产物
+      - name: "12. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-ff3502-KPM-SUSFS-full-kernel-Image
-          path: SukiSU-SUSFS-Kernel-OP9P.zip
+          name: SukiSU-ff3502-KPM-SUSFS-KernelPatch-full-kernel-Image
+          path: SukiSU-SUSFS-Kernel-OP9P-KPM.zip
           archive: false
