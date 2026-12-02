@@ -1,0 +1,34 @@
+name: Temporary SukiSU source capture
+
+on:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.sukisu.patch'
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch exact pinned SukiSU source
+        run: |
+          set -euo pipefail
+          KSU="$RUNNER_TEMP/KernelSU"
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+          mkdir -p "$GITHUB_WORKSPACE/sukisu-source"
+          cp "$KSU/kernel/feature/selinux_hide.c" "$GITHUB_WORKSPACE/sukisu-source/"
+          cp "$KSU/kernel/supercall/supercall.c" "$GITHUB_WORKSPACE/sukisu-source/"
+          git -C "$KSU" rev-parse HEAD > "$GITHUB_WORKSPACE/sukisu-source/COMMIT"
+      - name: Upload exact source files
+        uses: actions/upload-artifact@v7
+        with:
+          name: temp-sukisu-025fc9-source
+          path: sukisu-source/
+          retention-days: 1
