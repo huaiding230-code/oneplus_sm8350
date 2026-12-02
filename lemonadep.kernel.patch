@@ -8193,16 +8193,16 @@ diff --git a/scripts/Makefile.build b/scripts/Makefile.build
 diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native.c
 --- a/drivers/rpmsg/qcom_glink_native.c
 +++ b/drivers/rpmsg/qcom_glink_native.c
-@@ -1100,6 +1100,8 @@
- 	if (!left_size) {
- 		spin_lock(&channel->recv_lock);
- 		if (channel->ept.cb) {
-+			if (channel->name && !strcmp(channel->name, "IPCRTR"))
-+				glink_resume_pkt = true;
- 			ret = channel->ept.cb(channel->ept.rpdev,
- 					intent->data,
- 					intent->offset,
-@@ -1288,31 +1290,93 @@
+@@ -56,8 +56,6 @@
+ #define RPM_GLINK_CID_MIN	1
+ #define RPM_GLINK_CID_MAX	65536
+ 
+ static int should_wake;
+-int glink_resume_pkt;
+-EXPORT_SYMBOL(glink_resume_pkt);
+ 
+ struct glink_msg {
+@@ -1288,31 +1286,93 @@
  {
  	struct qcom_glink *glink = data;
  	struct glink_msg msg;
@@ -8348,10 +8348,40 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
  /* Locally initiated rpmsg_create_ept */
  static struct glink_channel *qcom_glink_create_local(struct qcom_glink *glink,
  						     const char *name)
+diff --git a/drivers/rpmsg/qcom_glink_native.h b/drivers/rpmsg/qcom_glink_native.h
+--- a/drivers/rpmsg/qcom_glink_native.h
++++ b/drivers/rpmsg/qcom_glink_native.h
+@@ -31,1 +30,0 @@
+-extern int glink_resume_pkt;
 diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
 --- a/net/qrtr/qrtr.c
 +++ b/net/qrtr/qrtr.c
-@@ -926,13 +926,48 @@
+@@ -44,3 +43,0 @@
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-extern bool glink_resume_pkt;
+-#endif
+@@ -283,16 +279,0 @@
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-static void qrtr_log_resume_pkt(struct qrtr_cb *cb, u64 pl_buf)
+-{
+-	unsigned int service_id;
+-
+-	if (glink_resume_pkt) {
+-		glink_resume_pkt = false;
+-		service_id = qrtr_get_service_id(cb->src_node, cb->src_port);
+-		pr_info("[QRTR RESUME PKT]:src[0x%x:0x%x] dst[0x%x:0x%x] [%08x %08x]: service[0x%x]\n",
+-			cb->src_node, cb->src_port,
+-			cb->dst_node, cb->dst_port,
+-			(unsigned int)pl_buf, (unsigned int)(pl_buf >> 32),
+-			service_id);
+-	}
+-}
+-#endif
+@@ -318,3 +298,0 @@
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-		qrtr_log_resume_pkt(cb, pl_buf);
+-#endif
+@@ -926,13 +904,48 @@
  	}
  
  	qrtr_log_rx_msg(node, skb);
