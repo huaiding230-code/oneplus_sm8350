@@ -422,7 +422,7 @@ index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21
 +	vfree(data);
 +	mutex_unlock(&legacy_snapshot_mutex);
 +	if (ret && ret != -EAGAIN)
-+		pr_warn_ratelimited("selinux_hide: Linux 5.4 policy snapshot failed: %d\n", ret);
++		pr_warn_once("selinux_hide: Linux 5.4 policy snapshot failed: %d\n", ret);
 +	ksu_legacy_update_running();
 +	return ret;
 +}
@@ -452,7 +452,8 @@ index 067c271ca51fb2ea32534e65c406d98b94b4e13c..c58fde8e625d1d7302490b09af2d9e21
  			ksu_selinux_hide_running = true;
 +#endif
  	} else {
- 		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
+-		pr_warn("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
++		pr_warn_once("selinux_hide: fake status not ready, SUSFS status spoof disabled\n");
  	}
 @@ -874,8 +1070,12 @@
  	WRITE_ONCE(ksu_selinux_hide_enabled, enable);
@@ -969,7 +970,7 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
 +		int fd;
 +		/* ksud starts as root; later requests must come from a manager UID. */
 +		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
-+			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
++			pr_warn_once("sys_reboot: rejected KSU FD request from uid %u\n",
 +					    current_uid().val);
 +			return -EPERM;
 +		}
@@ -978,5 +979,6 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..7fbf6e0beb05b445d09e54685382a7bf
 -		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
 +		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
  		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
- 			pr_err("install ksu fd reply err\n");
+-			pr_err("install ksu fd reply err\n");
++			pr_err_once("install ksu fd reply err\n");
  			ksu_close_fd(fd);
