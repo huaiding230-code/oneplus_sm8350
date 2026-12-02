@@ -63,7 +63,7 @@ jobs:
 
           make -C "$KP/kernel" clean
           ANDROID=1 make -C "$KP/kernel" -j"$(nproc)" \
-            TARGET_COMPILE="$KP_TARGET_COMPILE" kpimg
+            TARGET_COMPILE="$KP_TARGET_COMPILE" hdr kpimg
 
           test -s "$KP/kernel/kpimg"
           test -s "$KP/kernel/kpimg.elf"
