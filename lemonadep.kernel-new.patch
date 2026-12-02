@@ -8157,7 +8157,6 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
 --- a/drivers/rpmsg/qcom_glink_native.c
 +++ b/drivers/rpmsg/qcom_glink_native.c
 @@ -57,8 +57,6 @@
- #define RPM_GLINK_CID_MIN	1
  #define RPM_GLINK_CID_MAX	65536
  
  static int should_wake;
@@ -8165,14 +8164,7 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
 -EXPORT_SYMBOL(glink_resume_pkt);
  
  struct glink_msg {
-
-@@ -1100,6 +1098,6 @@
- 	if (!left_size) {
- 		spin_lock(&channel->recv_lock);
- 		if (channel->ept.cb) {
- 			ret = channel->ept.cb(channel->ept.rpdev,
- 					intent->data,
- 					intent->offset,
+ 	__le16 cmd;
 @@ -1288,31 +1286,93 @@
  {
  	struct qcom_glink *glink = data;
@@ -8276,7 +8268,7 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
  		switch (cmd) {
  		case GLINK_CMD_VERSION:
  		case GLINK_CMD_VERSION_ACK:
-@@ -1335,7 +1395,8 @@
+@@ -1335,7 +1399,8 @@
  			break;
  		case GLINK_CMD_READ_NOTIF:
  			qcom_glink_rx_advance(glink, ALIGN(sizeof(msg), 8));
@@ -8286,7 +8278,7 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
  			mbox_send_message(glink->mbox_chan, NULL);
  			mbox_client_txdone(glink->mbox_chan, 0);
  			break;
-@@ -1364,13 +1425,29 @@
+@@ -1364,13 +1429,29 @@
  			break;
  		}
  
@@ -8321,28 +8313,16 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
 diff --git a/drivers/rpmsg/qcom_glink_native.h b/drivers/rpmsg/qcom_glink_native.h
 --- a/drivers/rpmsg/qcom_glink_native.h
 +++ b/drivers/rpmsg/qcom_glink_native.h
-@@ -28,6 +28,5 @@
- 
- struct qcom_glink;
- extern const struct dev_pm_ops glink_native_pm_ops;
+@@ -31,1 +30,0 @@
 -extern int glink_resume_pkt;
- 
- struct qcom_glink *qcom_glink_native_probe(struct device *dev,
 diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
 --- a/net/qrtr/qrtr.c
 +++ b/net/qrtr/qrtr.c
-@@ -42,6 +42,3 @@
- #define AID_VENDOR_QRTR	KGIDT_INIT(2906)
- 
+@@ -44,3 +43,0 @@
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -extern bool glink_resume_pkt;
 -#endif
- extern unsigned int qrtr_get_service_id(unsigned int node_id,
-
-@@ -280,22 +277,6 @@
- 	}
- }
- 
+@@ -283,16 +280,0 @@
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -static void qrtr_log_resume_pkt(struct qrtr_cb *cb, u64 pl_buf)
 -{
@@ -8359,21 +8339,10 @@ diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
 -	}
 -}
 -#endif
- 
- static void qrtr_log_rx_msg(struct qrtr_node *node, struct sk_buff *skb)
- {
-
-@@ -315,9 +296,6 @@
- 			  skb->len, cb->confirm_rx, cb->src_node, cb->src_port,
- 			  cb->dst_node, cb->dst_port,
- 			  (unsigned int)pl_buf, (unsigned int)(pl_buf >> 32));
+@@ -318,3 +299,0 @@
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -		qrtr_log_resume_pkt(cb, pl_buf);
 -#endif
- 	} else {
- 		skb_copy_bits(skb, 0, &pkt, sizeof(pkt));
- 		if (cb->type == QRTR_TYPE_NEW_SERVER ||
-
 @@ -926,13 +904,48 @@
  	}
  
@@ -8424,7 +8393,7 @@ diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
  	} else {
  		ipc = qrtr_port_lookup(cb->dst_port);
  		if (!ipc) {
-@@ -940,18 +953,6 @@
+@@ -940,18 +975,6 @@
  			return -ENODEV;
  		}
  
@@ -8443,7 +8412,7 @@ diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
  		if (sock_queue_rcv_skb(&ipc->sk, skb))
  			goto err;
  
-@@ -959,8 +960,8 @@
+@@ -959,8 +982,8 @@
  		 * Force wakeup for all packets except for sensors and blacklisted services
  		 * from adsp side
  		 */
