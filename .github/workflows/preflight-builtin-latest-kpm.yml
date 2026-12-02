@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: Check ff3502 patches, KPM config and full workflow
+    name: Check ff3502 SukiSU + KernelPatch KPM backend
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -56,11 +56,11 @@ jobs:
           grep -Fq 'CONFIG_KPM=y' "$FULL"
           grep -Fq 'CONFIG_KALLSYMS_ALL=y' "$FULL"
           if grep -Fq '# CONFIG_KPM is not set' "$FULL"; then
-            echo "KPM is explicitly disabled in the test workflow"
+            echo "::error::KPM is explicitly disabled in the test workflow"
             exit 1
           fi
           if grep -Fq '844782fef3d4502e1c4712720bcc44ca18237043' "$FULL"; then
-            echo "workflow still pins 8447"
+            echo "::error::workflow still pins 8447"
             exit 1
           fi
           echo "WORKFLOW_FF3502_KPM=PASS"
@@ -114,9 +114,65 @@ jobs:
           grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/feature/selinux_hide.c
           grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/selinux/rules.c
           echo "SUKISU_FF3502_PATCH=PASS"
-          echo "KPM_SOURCE_AND_BRIDGE=PASS"
+          echo "SUKISU_KPM_CLIENT_BRIDGE=PASS"
 
-      - name: "7. Verify Kbuild integration and effective KPM config"
+      - name: "7. Checkout pinned KernelPatch KPM backend"
+        uses: actions/checkout@v5
+        with:
+          repository: SukiSU-Nova/SukiSU_KernelPatch_patch
+          ref: 1c5b608916357ac86a94cc736e235db1fac4a29d
+          path: kernelpatch
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: "8. Verify KernelPatch backend source and SukiSU ABI v2"
+        run: |
+          set -euo pipefail
+          KP="$GITHUB_WORKSPACE/kernelpatch"
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+
+          test -s "$KP/kernel/patch/sukisu/supercall.h"
+          test -s "$KP/kernel/patch/sukisu/sukisu.c"
+          test -s "$KP/kernel/patch/patch.c"
+          test -s "$KP/kernel/Makefile"
+          test -s "$KP/kernel/base/map.c"
+
+          # KernelPatch must compile the SukiSU backend into kpimg.
+          grep -Fq 'wildcard patch/sukisu/*.c' "$KP/kernel/Makefile"
+          grep -Fq 'sukisu_kpm_supercall_install()' "$KP/kernel/patch/patch.c"
+          grep -Fq 'before_rest_init' "$KP/kernel/patch/patch.c"
+
+          # The backend hooks the native arm64 truncate handler used by SukiSU.
+          grep -Fq '"__arm64_sys_truncate"' "$KP/kernel/patch/sukisu/sukisu.c"
+          grep -Fq 'hook_wrap1((void *)addr, before_supercall' "$KP/kernel/patch/sukisu/sukisu.c"
+          grep -Fq 'processor_mode(regs) != PSR_MODE_EL1h' "$KP/kernel/patch/sukisu/sukisu.c"
+          grep -Fq 'SUKISU_KPM_ABI_VERSION 2' "$KP/kernel/patch/sukisu/supercall.h"
+          grep -Fq 'SUKISU_KPM_ABI_VERSION 2' "$KSU/kernel/extension/kpm/bridge.h"
+
+          # Both sides must use exactly the same three framing tags.
+          for tag in \
+            'SUKISU_KPM_SUPERCALL_MAGIC 0x53554b504d000002UL' \
+            'SUKISU_KPM_SUPERCALL_MAGIC2 0x4b504d4252494447UL' \
+            'SUKISU_KPM_SUPERCALL_MAGIC3 0x53554b494e544552UL'; do
+            grep -Fq "$tag" "$KP/kernel/patch/sukisu/supercall.h"
+            grep -Fq "$tag" "$KSU/kernel/extension/kpm/bridge.h"
+          done
+
+          # Confirm both projects use the matching probe operation and v2 response.
+          grep -Fq 'SUKISU_KPM_PROBE 0' "$KP/kernel/patch/sukisu/supercall.h"
+          grep -Fq 'SUKISU_KPM_PROBE 0' "$KSU/kernel/extension/kpm/bridge.h"
+          grep -Fq 'return SUKISU_KPM_ABI_VERSION' "$KP/kernel/patch/sukisu/sukisu.c"
+          grep -Fq 'regs.regs[8] = SUKISU_KPM_ABI_VERSION' "$KSU/kernel/extension/kpm/kpm.c"
+
+          # The KP source documents broad arm64 kernel support and the legacy 5.4 VA path.
+          grep -Fq 'Linux 3.18 - 6.12' "$KP/README.md"
+          grep -Fq '4.19/5.4 both run 39-bit VAs' "$KP/kernel/base/map.c"
+
+          echo "KERNELPATCH_BACKEND_SOURCE=PASS"
+          echo "SUKISU_KERNELPATCH_ABI_V2_MATCH=PASS"
+          echo "KERNELPATCH_ARM64_5_4_SOURCE_CHECK=PASS"
+
+      - name: "9. Verify Kbuild integration and effective KPM config"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -153,6 +209,27 @@ jobs:
           echo "EFFECTIVE_CONFIG_KPM=y"
           echo "EFFECTIVE_CONFIG_KALLSYMS_ALL=y"
 
-      - name: "8. Preflight Result"
+      - name: "10. Verify the full build actually injects KernelPatch"
         run: |
-          echo "SukiSU ff3502 source, both patches, KPM bridge, Kconfig selection and KPM-enabled full workflow all passed."
+          set -euo pipefail
+          FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
+          KP_EXPECTED=1c5b608916357ac86a94cc736e235db1fac4a29d
+
+          # A KPM-capable final Image needs the matching KP kpimg runtime.
+          # Merely setting CONFIG_KPM=y or compiling SukiSU's client bridge is insufficient.
+          if ! grep -Fq "$KP_EXPECTED" "$FULL" ||
+             ! grep -Fq 'SukiSU-Nova/SukiSU_KernelPatch_patch' "$FULL" ||
+             ! grep -Fq 'kpimg' "$FULL" ||
+             ! grep -Eq 'kptools|patch_android' "$FULL"; then
+            echo "::error::KPM runtime backend is not integrated into the full build workflow."
+            echo "::error::The workflow must build/use the pinned KernelPatch kpimg and patch the final kernel/boot image with its patching tool."
+            echo "::error::With the current workflow, CONFIG_KPM=y only builds the SukiSU-side bridge; the manager can still report KPM NOT_SUPPORTED."
+            exit 1
+          fi
+
+          echo "KERNELPATCH_RUNTIME_IN_FULL_WORKFLOW=PASS"
+
+      - name: "11. Preflight Result"
+        run: |
+          echo "SukiSU ff3502 patch, KPM client bridge, KernelPatch ABI v2 source and KPM config passed."
+          echo "Runtime support is only considered complete when the full build also injects the matching KernelPatch kpimg."
