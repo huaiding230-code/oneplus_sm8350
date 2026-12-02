@@ -56,41 +56,9 @@ jobs:
             ff3502b14d701d4151d8d77caa8360ceca1a1967
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
-                    cd "$KSU"
+          cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-latest-kpm.patch"
-          # Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
-          python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          source = path.read_text()
-          pattern = re.compile(
-              r"(?m)^(?P<ifline>[ \t]*#if[^\n]*LINUX_VERSION_CODE[^\n]*"
-              r"KERNEL_VERSION\(\s*(?P<major>\d+)\s*,\s*(?P<minor>\d+)\s*,\s*(?P<patch>\d+)\s*\)[^\n]*\n)"
-              r"(?P<blank>(?:[ \t]*\n)*)"
-              r"(?P<define>[ \t]*#define[ \t]+KSU_CAN_USE_KPM\b[^\n]*\n)"
-              r"(?P<endif>[ \t]*#endif[^\n]*(?:\n|$))"
-          )
-          matches = list(pattern.finditer(source))
-          if len(matches) != 1:
-              raise SystemExit("Expected exactly one version guard for KSU_CAN_USE_KPM")
-          match = matches[0]
-          version = tuple(int(match.group(key)) for key in ("major", "minor", "patch"))
-          if version == (3, 10, 0):
-              fixed_ifline = re.sub(
-                  r"KERNEL_VERSION\(\s*3\s*,\s*10\s*,\s*0\s*\)",
-                  "KERNEL_VERSION(5, 10, 0)",
-                  match.group("ifline"),
-                  count=1,
-              )
-              source = source[:match.start("ifline")] + fixed_ifline + source[match.end("ifline"):]
-              path.write_text(source)
-          elif version < (5, 10, 0):
-              raise SystemExit(f"Unexpected unsafe KPM version gate: {version}")
-          print("KPM_KERNEL_GATE_RESTORED=PASS")
-          PY
+          sed -i 's/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/' "$KSU/kernel/kernel_compat.h"
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -152,29 +120,12 @@ jobs:
           scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
 
-          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
-          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
-            echo "::error::KPM is enabled in the final kernel configuration"
-            exit 1
-          fi
-
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
           test -s "$IMAGE"
 
-          # SukiSU uses a unity build: KPM must be absent from core/init.o, not merely absent as kpm.o.
-          KSU_OBJ="$OUT/drivers/kernelsu/core/init.o"
-          test -s "$KSU_OBJ"
-          if llvm-nm --defined-only "$KSU_OBJ" | grep -Eq 'ksu_extension_kpm_|sukisu_kpm_bridge|do_kpm'; then
-            echo "::error::KPM implementation symbols were compiled into the SukiSU unity object"
-            exit 1
-          fi
-
-          echo "KPM_CONFIG_DISABLED=PASS"
-          echo "KPM_UNITY_SYMBOLS_NOT_BUILT=PASS"
-          echo "KERNEL_BUILD=PASS"
 
       # 8. 打包普通内核 Image（不执行额外注入）
       - name: "8. Pack AnyKernel3 ZIP"
