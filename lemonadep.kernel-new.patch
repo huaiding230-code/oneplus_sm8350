@@ -3036,7 +3036,7 @@ new file mode 100644
 +/* The uids of the apps that are denied to see the added sus paths.
 + * Other uids within the app uid range (10000 - 19999) are still able
 + * to see all added sus paths.
-+ * Effective only on process with uid >= 10000 
++ * Effective only on process with uid >= 10000
 + */
 +struct susfs_sus_path_uid_filter_bitmap {
 +	struct rcu_head                 rcu;
