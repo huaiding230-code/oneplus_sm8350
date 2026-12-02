@@ -213,6 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
+          KP="$GITHUB_WORKSPACE/kernelpatch"
           KP_EXPECTED=1c5b608916357ac86a94cc736e235db1fac4a29d
 
           grep -Fq "$KP_EXPECTED" "$FULL"
@@ -223,13 +224,27 @@ jobs:
           grep -Fq '"$KPT" -l -i "$PATCHED_IMAGE"' "$FULL"
           grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image.kp" AnyKernel3/Image' "$FULL"
 
-          grep -Fq 'all: ${TARGET}' "$GITHUB_WORKSPACE/kernelpatch/kernel/Makefile"
-          grep -Fq 'all: kptools' "$GITHUB_WORKSPACE/kernelpatch/tools/Makefile"
-          grep -Fq '"-p", no_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
-          grep -Fq '"-i", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
-          grep -Fq '"-k", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
-          grep -Fq '"-o", required_argument' "$GITHUB_WORKSPACE/kernelpatch/tools/kptools.c"
+          # Match the actual long-option table and command parser in this kptools revision.
+          python3 - "$KP/tools/kptools.c" <<'PY'
+          import sys
+          from pathlib import Path
 
+          source = Path(sys.argv[1]).read_text()
+          required = (
+              '"patch", no_argument, NULL, \'p\'',
+              '"image", required_argument, NULL, \'i\'',
+              '"kpimg", required_argument, NULL, \'k\'',
+              '"out", required_argument, NULL, \'o\'',
+              "else if (cmd == 'p')",
+          )
+          missing = [item for item in required if item not in source]
+          if missing:
+              raise SystemExit("kptools parser options missing: " + ", ".join(missing))
+          print("KPT_TOOLS_PATCH_OPTIONS=PASS")
+          PY
+
+          grep -Fq 'all: ${TARGET}' "$KP/kernel/Makefile"
+          grep -Fq 'all: kptools' "$KP/tools/Makefile"
           echo "KERNELPATCH_RUNTIME_BUILD_CHAIN=PASS"
           echo "KERNELPATCH_IMAGE_INJECTION_CHAIN=PASS"
 
