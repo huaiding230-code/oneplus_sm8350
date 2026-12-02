@@ -42,7 +42,15 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      # 5. 安装 KernelPatch 构建依赖与 ARM64 裸机工具链
+      # 5. 修复并检查构建工具链警告
+      - name: "5. Fix KernelPatch and host-tool build warnings"
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/fix-build-warnings.py "$GITHUB_WORKSPACE/kernelpatch" "$GITHUB_WORKSPACE/kernel_source"
+          git -C kernelpatch diff --check
+          git -C kernel_source diff --check
+
+      # 6. 安装 KernelPatch 构建依赖与 ARM64 裸机工具链
       - name: "5. Setup KernelPatch Build Tools"
         run: |
           set -euo pipefail
@@ -55,7 +63,7 @@ jobs:
           tar -Jxf "${TOOLCHAIN}.tar.xz"
           echo "KP_TARGET_COMPILE=${GITHUB_WORKSPACE}/${TOOLCHAIN}/bin/aarch64-none-elf-" >> "$GITHUB_ENV"
 
-      # 6. 编译 KernelPatch kpimg 与 kptools
+      # 7. 编译 KernelPatch kpimg 与 kptools
       - name: "6. Build KernelPatch Runtime"
         run: |
           set -euo pipefail
@@ -81,20 +89,20 @@ jobs:
           echo "KERNELPATCH_KPIMG_BUILD=PASS"
           echo "KERNELPATCH_KPTOOLS_BUILD=PASS"
 
-      # 7. 配置 Google Clang
+      # 8. 配置 Google Clang
       - name: "7. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
           curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 8. 应用内核补丁
+      # 9. 应用内核补丁
       - name: "8. Apply kernel patch"
         run: |
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
 
-      # 9. 接入 SukiSU ff3502
+      # 10. 接入 SukiSU ff3502
       - name: "9. Integrate SukiSU ff3502"
         run: |
           set -euo pipefail
@@ -111,7 +119,7 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 10. 配置、编译内核并注入 KernelPatch
+      # 11. 配置、编译内核并注入 KernelPatch
       - name: "10. Configure, Build and Patch Kernel Image"
         run: |
           set -euo pipefail
@@ -191,7 +199,7 @@ jobs:
           grep -Fq 'arch=arm64' "${GITHUB_WORKSPACE}/kernelpatch-image-info.txt"
           echo "KERNELPATCH_IMAGE_INJECTION=PASS"
 
-      # 11. 打包已注入 KernelPatch 的 AnyKernel3
+      # 12. 打包已注入 KernelPatch 的 AnyKernel3
       - name: "11. Pack AnyKernel3 ZIP"
         run: |
           set -euo pipefail
@@ -202,7 +210,7 @@ jobs:
           cd AnyKernel3
           zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-KPM.zip" * -x README.md '*placeholder'
 
-      # 12. 上传构建产物
+      # 13. 上传构建产物
       - name: "12. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
