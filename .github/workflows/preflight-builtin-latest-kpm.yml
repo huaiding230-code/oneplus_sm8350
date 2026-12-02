@@ -110,7 +110,20 @@ jobs:
           ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
           test "$ACTUAL" = "$EXPECTED"
           echo "SUKISU_SOURCE=$ACTUAL"
-          # Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
+          
+
+      - name: "6. Preflight and apply sukisu-latest-kpm.patch"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+
+          test -s "$PATCH"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+
+# Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
           python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
           import re
           import sys
@@ -143,18 +156,6 @@ jobs:
               raise SystemExit(f"Unexpected unsafe KPM version gate: {version}")
           print("KPM_KERNEL_GATE_RESTORED=PASS")
           PY
-
-
-      - name: "6. Preflight and apply sukisu-latest-kpm.patch"
-        run: |
-          set -euo pipefail
-          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
-          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
-
-          test -s "$PATCH"
-          cd "$KSU"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
-          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
           test -f kernel/kbuild-config/kpm.mk
           grep -Fq 'config KPM' kernel/Kconfig

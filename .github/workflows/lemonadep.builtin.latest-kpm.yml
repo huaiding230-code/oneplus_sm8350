@@ -56,7 +56,9 @@ jobs:
             ff3502b14d701d4151d8d77caa8360ceca1a1967
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
-          # Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
+                    cd "$KSU"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-latest-kpm.patch"
+# Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
           python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
           import re
           import sys
@@ -89,8 +91,6 @@ jobs:
               raise SystemExit(f"Unexpected unsafe KPM version gate: {version}")
           print("KPM_KERNEL_GATE_RESTORED=PASS")
           PY
-          cd "$KSU"
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-latest-kpm.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
