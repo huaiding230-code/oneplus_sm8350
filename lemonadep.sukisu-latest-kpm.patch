@@ -701,7 +701,7 @@ index e625226..446a511 100644
 diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
 --- a/kernel/kernel_compat.h
 +++ b/kernel/kernel_compat.h
-@@ -367,10 +367,9 @@
+@@ -367,11 +367,9 @@
  /*
 - * KPM (extension/kpm) relies on kernel interfaces that are supported from
 - * 3.10 onwards.  Compile its call sites out below that, regardless of
