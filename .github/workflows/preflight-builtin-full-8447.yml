@@ -1,0 +1,145 @@
+name: SukiSU 8447 builtin + SUSFS Preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel-new.patch'
+      - 'lemonadep.sukisu-new.patch'
+      - '.github/workflows/lemonadep.builtin.full.yml'
+      - '.github/workflows/preflight-builtin-full-8447.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builtin-8447-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Check 8447 patches and full workflow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # 1. 签出补丁仓库
+      - name: "1. Checkout Patch Repository"
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      # 2. 拉取目标内核源码
+      - name: "2. Checkout Kernel Source"
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      # 3. 确认 full 工作流和补丁都锁定到 8447
+      - name: "3. Verify 8447 pins and patch inputs"
+        run: |
+          set -euo pipefail
+          EXPECTED=844782fef3d4502e1c4712720bcc44ca18237043
+          FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.full.yml"
+
+          test -s "$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
+          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
+          test -s "$FULL"
+
+          grep -Fq "$EXPECTED" "$FULL"
+          grep -Fq 'lemonadep.kernel-new.patch' "$FULL"
+          grep -Fq 'lemonadep.sukisu-new.patch' "$FULL"
+
+          if grep -Fq '025fc9e5609add390d7490c24d8a2afafaceff8e' "$FULL"; then
+            echo "full 工作流仍引用 025 基线"
+            exit 1
+          fi
+          if grep -Eq 'lemonadep\.(kernel|sukisu)\.patch' "$FULL"; then
+            echo "full 工作流仍引用主用旧补丁"
+            exit 1
+          fi
+
+          echo "WORKFLOW_8447_PIN=PASS"
+          echo "PATCH_INPUTS=PASS"
+
+      # 4. 对目标内核执行零 fuzz 预检并实际应用
+      - name: "4. Preflight and apply kernel-new.patch"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
+          cd "$GITHUB_WORKSPACE/kernel_source"
+
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+
+          test -f fs/susfs.c
+          test -f include/linux/susfs.h
+          test -f include/linux/ksu_selinux_hide.h
+          echo "KERNEL_NEW_PATCH=PASS"
+
+      # 5. 拉取准确的 8447 SukiSU 源码
+      - name: "5. Checkout pinned SukiSU 8447"
+        run: |
+          set -euo pipefail
+          EXPECTED=844782fef3d4502e1c4712720bcc44ca18237043
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+
+          ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
+          test "$ACTUAL" = "$EXPECTED"
+          echo "SUKISU_SOURCE=$ACTUAL"
+
+      # 6. 对 8447 SukiSU 执行零 fuzz 预检并实际应用
+      - name: "6. Preflight and apply sukisu-new.patch"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+
+          test -s "$PATCH"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+
+          test -f kernel/feature/selinux_hide.c
+          test -f kernel/selinux/rules.c
+          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/feature/selinux_hide.c
+          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/selinux/rules.c
+          echo "SUKISU_NEW_PATCH=PASS"
+
+      # 7. 按 full 工作流相同方式接入 Kbuild
+      - name: "7. Verify KernelSU integration and SELinux bridge"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          test -L drivers/kernelsu
+          test -f drivers/kernelsu/Kconfig
+          test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
+
+          grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c
+          grep -Fq 'ksu_selinux_hide_select_state' include/linux/ksu_selinux_hide.h
+          grep -Fq 'struct selinux_state fake_state' KernelSU/kernel/feature/selinux_hide.c
+
+          git diff --check
+          echo "KERNELSU_KBUILD=PASS"
+          echo "SELINUX_54_BRIDGE=PASS"
+
+      # 8. 汇总
+      - name: "8. Preflight Result"
+        run: |
+          echo "SukiSU 8447 source, kernel-new.patch, sukisu-new.patch, SELinux bridge and full-workflow pins all passed."
