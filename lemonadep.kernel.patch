@@ -8193,8 +8193,7 @@ diff --git a/scripts/Makefile.build b/scripts/Makefile.build
 diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native.c
 --- a/drivers/rpmsg/qcom_glink_native.c
 +++ b/drivers/rpmsg/qcom_glink_native.c
-@@ -56,8 +56,6 @@
- #define RPM_GLINK_CID_MIN	1
+@@ -57,8 +57,6 @@
  #define RPM_GLINK_CID_MAX	65536
  
  static int should_wake;
@@ -8202,6 +8201,7 @@ diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native
 -EXPORT_SYMBOL(glink_resume_pkt);
  
  struct glink_msg {
+	__le16 cmd;
 @@ -1288,31 +1286,93 @@
  {
  	struct qcom_glink *glink = data;
