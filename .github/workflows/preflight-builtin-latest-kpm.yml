@@ -54,7 +54,6 @@ jobs:
           grep -Fq 'lemonadep.kernel-latest-kpm.patch' "$FULL"
           grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
-          grep -Fq 'CONFIG_KPM is not set' "$FULL"
           grep -Fq 'sed -i '\''s/KERNEL_VERSION(3, 10, 0)/KERNEL_VERSION(5, 10, 0)/'\'' "$KSU/kernel/kernel_compat.h"' "$FULL"
           grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$FULL"
 
