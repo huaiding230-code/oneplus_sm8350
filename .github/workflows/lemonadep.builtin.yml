@@ -110,19 +110,12 @@ jobs:
             O="$OUT"
           )
 
-          BUILD_LOG="${GITHUB_WORKSPACE}/kernel-build.log"
-          if make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig > "$BUILD_LOG" 2>&1 &&
-             make "${MAKE_ARGS[@]}" olddefconfig >> "$BUILD_LOG" 2>&1 &&
-             make "${MAKE_ARGS[@]}" -j1 prepare >> "$BUILD_LOG" 2>&1 &&
-             make "${MAKE_ARGS[@]}" -j1 scripts >> "$BUILD_LOG" 2>&1 &&
-             make "${MAKE_ARGS[@]}" -j"$(nproc)" >> "$BUILD_LOG" 2>&1; then
-            echo "KERNEL_BUILD=PASS"
-          else
-            status=$?
-            echo "KERNEL_BUILD=FAIL (last 120 lines):" >&2
-            tail -n 120 "$BUILD_LOG" >&2
-            exit "$status"
-          fi
+          make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig &&
+          make "${MAKE_ARGS[@]}" olddefconfig &&
+          make "${MAKE_ARGS[@]}" -j1 prepare &&
+          make "${MAKE_ARGS[@]}" -j1 scripts &&
+          make "${MAKE_ARGS[@]}" -j"$(nproc)"
+          echo "KERNEL_BUILD=PASS"
 
       # 8. 打包 AnyKernel3
       - name: "8. Pack AnyKernel3 ZIP"
