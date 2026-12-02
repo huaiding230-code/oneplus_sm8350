@@ -55,7 +55,7 @@ jobs:
           grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
           grep -Fq -- '-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
-          grep -Fq -- '+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
+          grep -Fq -- '+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
 
           ! grep -Eq 'CONFIG_KPM=y|Image[.]kp|kpimg|kptools|KernelPatch|kernelpatch' "$FULL"
 
@@ -101,12 +101,14 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-          grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU/kernel/kernel_compat.h"
+          grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$KSU/kernel/kernel_compat.h"
+          grep -Fq '#ifdef KSU_CAN_USE_KPM' kernel/core/unity.h
+          grep -Fq '#include "extension/kpm/kpm.c"' kernel/core/unity.h
 
           test -f kernel/kbuild-config/kpm.mk
           grep -Fq 'config KPM' kernel/Kconfig
           grep -Fq 'default y' kernel/Kconfig
-          grep -A1 -F '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' kernel/kernel_compat.h | grep -Fq '#define KSU_CAN_USE_KPM'
+          grep -A1 -F '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' kernel/kernel_compat.h | grep -Fq '#define KSU_CAN_USE_KPM'
           echo "SUKISU_FF3502_PATCH=PASS"
           echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
 

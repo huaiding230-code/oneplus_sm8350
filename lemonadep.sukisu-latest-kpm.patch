@@ -701,12 +701,19 @@ index e625226..446a511 100644
 diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
 --- a/kernel/kernel_compat.h
 +++ b/kernel/kernel_compat.h
-@@ -364,7 +364,7 @@
-  * runtime hooks. CPU spoof is not gated: cpu_spoof.c selects the kernel
-  * ABI it needs per version and works back to 3.4.
+@@ -367,10 +367,9 @@
+ /*
+- * KPM (extension/kpm) relies on kernel interfaces that are supported from
+- * 3.10 onwards.  Compile its call sites out below that, regardless of
+- * CONFIG_KPM, so older trees never pull in its headers, code or runtime
+- * hooks.  CPU spoof is not gated: cpu_spoof.c selects the kernel ABI it needs
+- * per version and works back to 3.4.
++ * KPM requires Linux 5.10+ and CONFIG_KPM. Otherwise its headers, code
++ * and extension handler stay out of the unity build. CPU spoof remains
++ * available on older kernels.
   */
 -#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)
  #define KSU_CAN_USE_KPM
  #endif
  
