@@ -8360,7 +8360,7 @@ diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -extern bool glink_resume_pkt;
 -#endif
-@@ -283,16 +279,0 @@
+@@ -283,16 +280,0 @@
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -static void qrtr_log_resume_pkt(struct qrtr_cb *cb, u64 pl_buf)
 -{
@@ -8377,7 +8377,7 @@ diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
 -	}
 -}
 -#endif
-@@ -318,3 +298,0 @@
+@@ -318,3 +299,0 @@
 -#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
 -		qrtr_log_resume_pkt(cb, pl_buf);
 -#endif
