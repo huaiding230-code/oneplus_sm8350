@@ -55,7 +55,10 @@ jobs:
           grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
           grep -Fq 'CONFIG_KPM is not set' "$FULL"
-          grep -Fq 'KPM_OBJECTS_NOT_BUILT=PASS' "$FULL"
+          grep -Fq 'KPM_UNITY_SYMBOLS_NOT_BUILT=PASS' "$FULL"
+          grep -Fq 'KSU_CAN_USE_KPM' "$FULL"
+          grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$FULL"
+          grep -Fq 'llvm-nm --defined-only "$KSU_OBJ"' "$FULL"
 
           python3 - "$FULL" <<'PY'
           import sys
@@ -107,6 +110,40 @@ jobs:
           ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
           test "$ACTUAL" = "$EXPECTED"
           echo "SUKISU_SOURCE=$ACTUAL"
+          # Restore the known-good 8447 KPM gate: Linux 5.4 must not define KSU_CAN_USE_KPM.
+          python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          pattern = re.compile(
+              r"(?m)^(?P<ifline>[ \t]*#if[^\n]*LINUX_VERSION_CODE[^\n]*"
+              r"KERNEL_VERSION\(\s*(?P<major>\d+)\s*,\s*(?P<minor>\d+)\s*,\s*(?P<patch>\d+)\s*\)[^\n]*\n)"
+              r"(?P<blank>(?:[ \t]*\n)*)"
+              r"(?P<define>[ \t]*#define[ \t]+KSU_CAN_USE_KPM\b[^\n]*\n)"
+              r"(?P<endif>[ \t]*#endif[^\n]*(?:\n|$))"
+          )
+          matches = list(pattern.finditer(source))
+          if len(matches) != 1:
+              raise SystemExit("Expected exactly one version guard for KSU_CAN_USE_KPM")
+          match = matches[0]
+          version = tuple(int(match.group(key)) for key in ("major", "minor", "patch"))
+          if version == (3, 10, 0):
+              fixed_ifline = re.sub(
+                  r"KERNEL_VERSION\(\s*3\s*,\s*10\s*,\s*0\s*\)",
+                  "KERNEL_VERSION(5, 10, 0)",
+                  match.group("ifline"),
+                  count=1,
+              )
+              source = source[:match.start("ifline")] + fixed_ifline + source[match.end("ifline"):]
+              path.write_text(source)
+          elif version < (5, 10, 0):
+              raise SystemExit(f"Unexpected unsafe KPM version gate: {version}")
+          print("KPM_KERNEL_GATE_RESTORED=PASS")
+          PY
+
 
       - name: "6. Preflight and apply sukisu-latest-kpm.patch"
         run: |
@@ -122,6 +159,25 @@ jobs:
           test -f kernel/kbuild-config/kpm.mk
           grep -Fq 'config KPM' kernel/Kconfig
           grep -Fq 'default y' kernel/Kconfig
+          grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' kernel/kernel_compat.h
+          python3 - "$KSU/kernel/kernel_compat.h" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          source = Path(sys.argv[1]).read_text()
+          match = re.search(
+              r"(?m)^#if LINUX_VERSION_CODE >= KERNEL_VERSION\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\n"
+              r"(?:[ \t]*\n)*[ \t]*#define KSU_CAN_USE_KPM\b",
+              source,
+          )
+          if not match:
+              raise SystemExit("KSU_CAN_USE_KPM is not guarded by the 5.10+ check")
+          gate = tuple(map(int, match.groups()))
+          if gate < (5, 10, 0) or (5, 4, 0) >= gate:
+              raise SystemExit("The KPM unity-build guard would enable KPM on Linux 5.4")
+          print("KPM_NOT_INCLUDED_ON_LINUX_5_4=PASS")
+          PY
           echo "SUKISU_FF3502_PATCH=PASS"
           echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
 
@@ -171,7 +227,7 @@ jobs:
           set -euo pipefail
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
           grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image' "$FULL"
-          grep -Fq 'KPM_OBJECTS_NOT_BUILT=PASS' "$FULL"
+          grep -Fq 'KPM_UNITY_SYMBOLS_NOT_BUILT=PASS' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
           echo "NORMAL_KERNEL_IMAGE_PACKAGING=PASS"
 
