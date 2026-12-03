@@ -6670,42 +6670,6 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
 
-diff --git a/kernel/seccomp.c b/kernel/seccomp.c
-index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..22764e160522694392ab0b01f57b77325ea53fd4 100644
---- a/kernel/seccomp.c
-+++ b/kernel/seccomp.c
-@@ -29,6 +29,10 @@
- #include <linux/syscalls.h>
- #include <linux/sysctl.h>
- 
-+#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
-+extern bool ksu_seccomp_allow_reboot(const struct seccomp_data *sd);
-+#endif
-+
- /* Not exposed in headers: strictly internal use only. */
- #define SECCOMP_MODE_DEAD	(SECCOMP_MODE_FILTER + 1)
- 
-@@ -1244,6 +1248,19 @@ int __secure_computing(const struct seccomp_data *sd)
- 		__secure_computing_strict(this_syscall);  /* may call do_exit */
- 		return 0;
- 	case SECCOMP_MODE_FILTER:
-+	#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
-+		{
-+			struct seccomp_data ksu_sd;
-+
-+			/* The architecture may call secure_computing() with NULL. */
-+			if (!sd) {
-+				populate_seccomp_data(&ksu_sd);
-+				sd = &ksu_sd;
-+			}
-+			if (ksu_seccomp_allow_reboot(sd))
-+				return 0;
-+		}
-+	#endif
- 		return __seccomp_filter(this_syscall, sd, false);
- 	/* Surviving SECCOMP_RET_KILL_* must be proactively impossible. */
- 	case SECCOMP_MODE_DEAD:
-
 diff --git a/kernel/sys.c b/kernel/sys.c
 index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc35074efb 100644
 --- a/kernel/sys.c
