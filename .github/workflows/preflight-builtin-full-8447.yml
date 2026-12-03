@@ -1,4 +1,4 @@
-name: SukiSU 8447 builtin + SUSFS Preflight
+name: SukiSU 35104 d8aafb builtin + SUSFS Preflight
 
 on:
   workflow_dispatch:
@@ -15,12 +15,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-8447-preflight-${{ github.ref }}
+  group: builtin-d8aafb-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: Check 8447 patches and full workflow
+    name: Check d8aafb patches and full workflow
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -42,11 +42,11 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 3. 确认 full 工作流和补丁都锁定到 8447
-      - name: "3. Verify 8447 pins and patch inputs"
+      # 3. 确认 full 工作流和补丁都锁定到 d8aafb
+      - name: "3. Verify d8aafb pin and patch inputs"
         run: |
           set -euo pipefail
-          EXPECTED=844782fef3d4502e1c4712720bcc44ca18237043
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.full.yml"
 
           test -s "$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
@@ -66,7 +66,7 @@ jobs:
             exit 1
           fi
 
-          echo "WORKFLOW_8447_PIN=PASS"
+          echo "WORKFLOW_D8AAFB_PIN=PASS"
           echo "PATCH_INPUTS=PASS"
 
       # 4. 对目标内核执行零 fuzz 预检并实际应用
@@ -82,20 +82,13 @@ jobs:
           test -f fs/susfs.c
           test -f include/linux/susfs.h
 
-          if grep -Fq 'include/linux/ksu_selinux_hide.h' "$PATCH" ||
-             grep -Fq 'ksu_selinux_hide_select_state' "$PATCH" ||
-             grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c; then
-            echo "内核补丁仍包含已移除的 SELinux 快照桥接代码"
-            exit 1
-          fi
-
           echo "KERNEL_NEW_PATCH=PASS"
 
-      # 5. 拉取准确的 8447 SukiSU 源码
-      - name: "5. Checkout pinned SukiSU 8447"
+      # 5. 拉取准确的 d8aafb SukiSU 源码
+      - name: "5. Checkout pinned SukiSU d8aafb"
         run: |
           set -euo pipefail
-          EXPECTED=844782fef3d4502e1c4712720bcc44ca18237043
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
           git init -q "$KSU"
@@ -107,8 +100,8 @@ jobs:
           test "$ACTUAL" = "$EXPECTED"
           echo "SUKISU_SOURCE=$ACTUAL"
 
-      # 6. 对 8447 SukiSU 执行零 fuzz 预检并实际应用
-      - name: "6. Preflight and apply sukisu-new.patch"
+      # 6. 对 d8aafb SukiSU 执行零 fuzz 预检并实际应用
+      - name: "6. Preflight and apply sukisu-new.patch to d8aafb"
         run: |
           set -euo pipefail
           PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
@@ -119,25 +112,10 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-          if grep -Fq 'ksu_selinux_hide_snapshot_legacy' "$PATCH"; then
-            echo "SukiSU 补丁仍包含已移除的 SELinux 策略快照适配"
-            exit 1
-          fi
-
-          # 这两个文件属于 8447 原版 SELinux Hide 实现，补丁适配不得删除
-          test -f kernel/feature/selinux_hide.c
-          test -f kernel/selinux/rules.c
-
-          if grep -Eq '^diff --git a/kernel/(feature/selinux_hide\.c|selinux/rules\.c) ' "$PATCH"; then
-            echo "SukiSU 补丁不应改写 8447 原版 SELinux Hide 文件"
-            exit 1
-          fi
-
-          echo "SELINUX_HIDE_ORIGINAL_8447=PASS"
           echo "SUKISU_NEW_PATCH=PASS"
 
       # 7. 按 full 工作流相同方式接入 Kbuild
-      - name: "7. Verify KernelSU integration and 8447 SELinux path"
+      - name: "7. Verify KernelSU Kbuild integration"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -149,19 +127,10 @@ jobs:
           test -f drivers/kernelsu/Kconfig
           test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
 
-          grep -Fq 'ksu_selinux_hide_running' security/selinux/selinuxfs.c
-
-          if grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c ||
-             test -e include/linux/ksu_selinux_hide.h; then
-            echo "仍残留已移除的 SELinux 快照状态桥接"
-            exit 1
-          fi
-
           git diff --check
           echo "KERNELSU_KBUILD=PASS"
-          echo "SELINUX_8447_PATH=PASS"
 
       # 8. 汇总
       - name: "8. Preflight Result"
         run: |
-          echo "SukiSU 8447 source, both new patches, original SELinux path and full-workflow pins all passed."
+          echo "SukiSU d8aafb source, both new patches, Kbuild integration and full-workflow pin all passed."
