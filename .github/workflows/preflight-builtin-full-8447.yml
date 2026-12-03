@@ -81,7 +81,14 @@ jobs:
 
           test -f fs/susfs.c
           test -f include/linux/susfs.h
-          test -f include/linux/ksu_selinux_hide.h
+
+          if grep -Fq 'include/linux/ksu_selinux_hide.h' "$PATCH" ||
+             grep -Fq 'ksu_selinux_hide_select_state' "$PATCH" ||
+             grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c; then
+            echo "内核补丁仍包含已移除的 SELinux 快照桥接代码"
+            exit 1
+          fi
+
           echo "KERNEL_NEW_PATCH=PASS"
 
       # 5. 拉取准确的 8447 SukiSU 源码
@@ -112,14 +119,15 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-          test -f kernel/feature/selinux_hide.c
-          test -f kernel/selinux/rules.c
-          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/feature/selinux_hide.c
-          grep -Fq 'ksu_selinux_hide_snapshot_legacy' kernel/selinux/rules.c
+          if grep -Fq 'ksu_selinux_hide_snapshot_legacy' "$PATCH"; then
+            echo "SukiSU 补丁仍包含已移除的 SELinux 策略快照适配"
+            exit 1
+          fi
+
           echo "SUKISU_NEW_PATCH=PASS"
 
       # 7. 按 full 工作流相同方式接入 Kbuild
-      - name: "7. Verify KernelSU integration and SELinux bridge"
+      - name: "7. Verify KernelSU integration and 8447 SELinux path"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_source"
@@ -131,15 +139,19 @@ jobs:
           test -f drivers/kernelsu/Kconfig
           test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
 
-          grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c
-          grep -Fq 'ksu_selinux_hide_select_state' include/linux/ksu_selinux_hide.h
-          grep -Fq 'struct selinux_state fake_state' KernelSU/kernel/feature/selinux_hide.c
+          grep -Fq 'ksu_selinux_hide_running' security/selinux/selinuxfs.c
+
+          if grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c ||
+             test -e include/linux/ksu_selinux_hide.h; then
+            echo "仍残留已移除的 SELinux 快照状态桥接"
+            exit 1
+          fi
 
           git diff --check
           echo "KERNELSU_KBUILD=PASS"
-          echo "SELINUX_54_BRIDGE=PASS"
+          echo "SELINUX_8447_PATH=PASS"
 
       # 8. 汇总
       - name: "8. Preflight Result"
         run: |
-          echo "SukiSU 8447 source, kernel-new.patch, sukisu-new.patch, SELinux bridge and full-workflow pins all passed."
+          echo "SukiSU 8447 source, both new patches, original SELinux path and full-workflow pins all passed."
