@@ -1,20 +1,13 @@
-name: SUSFS v2.4.0 upstream 5.10 source on 5.4 test
+name: SUSFS latest upstream upstream 5.10 source on 5.4 test
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - review/susfs-v240-5.10-copy-test
-    paths:
-      - '.github/workflows/test-susfs-v240-5.10-copy.yml'
-      - 'lemonadep.kernel-latest-kpm.patch'
-      - 'lemonadep.sukisu-latest-kpm.patch'
 
 permissions:
   contents: write
 
 concurrency:
-  group: susfs-v240-upstream-copy-test
+  group: susfs-v240-upstream-latest-copy-test
   cancel-in-progress: true
 
 jobs:
@@ -57,10 +50,10 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      - name: Fetch and copy official SUSFS v2.4.0 5.10 source
+      - name: Fetch and copy official SUSFS latest upstream 5.10 source
         run: |
           set -euo pipefail
-          SUSFS_COMMIT=5436438b5cc77f146e04f71070da153dabe17a9d
+          SUSFS_COMMIT=6205b1e5c24710b3b07505a2e6984dbba7dcf6a6
           SUSFS_DIR="${GITHUB_WORKSPACE}/susfs_upstream"
           KERNEL="${GITHUB_WORKSPACE}/kernel_source"
           mkdir -p "$SUSFS_DIR"
@@ -86,7 +79,7 @@ jobs:
           cp "${UPSTREAM_HEADERS[@]}" "$KERNEL/include/linux/"
 
           # Linux 5.4 needs these declarations at this header include site.
-          # Keep the upstream v2.4.0 contents otherwise unchanged.
+          # Keep the upstream latest upstream contents otherwise unchanged.
           python3 - "$KERNEL/include/linux/susfs_def.h" <<'PY'
           import pathlib
           import sys
@@ -172,32 +165,41 @@ jobs:
               raise SystemExit(f"expected one upstream fsnotify ops table, found {count}")
           susfs_c.write_text(source)
 
-          # SUSFS v2.4.0 removed the old SUS_PATH UID-filter command and worker.
-          obsolete_block = re.compile(
-              r"(?m)^[ \t]*#if[^\n]*CONFIG_KSU_SUSFS_SUS_PATH[^\n]*\n"
-              r"(?:(?!^[ \t]*#(?:if|endif)\b)[^\n]*\n)*?"
-              r"^[ \t]*susfs_parse_sus_path_app_strings\(\);\n"
-              r"^[ \t]*#endif[^\n]*\n"
-          )
+          # The latest upstream restored SUS_PATH UID Filter.
+          # Reconnect its package observer refreshes and supercall dispatch removed
+          # from the previous v2.4.0-based migration patch.
           pkg = pkg_observer.read_text()
-          pkg, count = obsolete_block.subn("", pkg)
+          priority_block = re.compile(
+              r"(?m)(^[ \t]*#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n"
+              r"(?:[^\n]*\n)*?^[ \t]*susfs_parse_priority_app_strings\(\);\n"
+              r"^[ \t]*#endif)"
+          )
+          sus_path_refresh = (
+              "\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)\n"
+              "\t// Refresh the SUS_PATH UID bitmap after packages.list changes.\n"
+              "\tsusfs_parse_sus_path_app_strings();\n"
+              "#endif"
+          )
+          pkg, count = priority_block.subn(lambda m: m.group(1) + sus_path_refresh, pkg)
           if count != 2:
-              raise SystemExit(f"expected two obsolete SUS_PATH UID-filter observer blocks, found {count}")
+              raise SystemExit(f"expected two priority UID refresh blocks for SUS_PATH restoration, found {count}")
           pkg_observer.write_text(pkg)
 
-          call = re.compile(
-              r"(?m)^[ \t]*case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n"
-              r"^[ \t]*susfs_set_sus_path_uid_filter\(arg\);\n"
-              r"^[ \t]*return 0;\n"
+          dispatch = (
+              "\t\tcase CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n"
+              "\t\t\tsusfs_set_sus_path_uid_filter(arg);\n"
+              "\t\t\treturn 0;\n"
           )
           sc = supercall.read_text()
-          sc, count = call.subn("", sc)
-          if count != 1:
-              raise SystemExit(f"expected one obsolete SUS_PATH UID-filter dispatch, found {count}")
+          marker = "\t\tcase CMD_SUSFS_ADD_SUS_PATH_LOOP:\n\t\t\tsusfs_add_sus_path_loop(arg);\n\t\t\treturn 0;\n"
+          if sc.count(marker) != 1:
+              raise SystemExit("expected one SUS_PATH_ADD_LOOP dispatch block")
+          sc = sc.replace(marker, marker + dispatch)
           supercall.write_text(sc)
 
+
           # The global UID-scheme atomic_open bypass was migration-only code;
-          # it is absent from upstream v2.4.0, so restore the 5.4 VFS branch.
+          # it is absent from upstream latest upstream, so restore the 5.4 VFS branch.
           namei = namei_c.read_text()
           namei = namei.replace(
               "extern bool susfs_open_redirect_should_bypass_atomic_open(void);\n",
@@ -291,34 +293,9 @@ jobs:
       - name: Upload generated final patch pair
         uses: actions/upload-artifact@v7
         with:
-          name: SUSFS-v240-final-patch-pair
+          name: SUSFS-latest-final-patch-pair
           path: updated-patches/
           archive: true
-
-      - name: Checkout production patch branch
-        uses: actions/checkout@v5
-        with:
-          repository: ${{ github.repository }}
-          ref: lineage-24.0
-          path: formal_patch_repo
-          fetch-depth: 1
-          token: ${{ github.token }}
-
-      - name: Replace production patch pair
-        run: |
-          set -euo pipefail
-          cp updated-patches/lemonadep.kernel-latest-kpm.patch formal_patch_repo/
-          cp updated-patches/lemonadep.sukisu-latest-kpm.patch formal_patch_repo/
-          cd formal_patch_repo
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lemonadep.kernel-latest-kpm.patch lemonadep.sukisu-latest-kpm.patch
-          if git diff --cached --quiet; then
-            echo "Patch pair already matches the generated result."
-          else
-            git commit -m "Update SUSFS v2.4.0 upstream patches for Linux 5.4"
-            git push origin HEAD:lineage-24.0
-          fi
 
       - name: Setup Google Clang
         run: |
@@ -326,7 +303,7 @@ jobs:
           curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # Rebuild after removing helpers not present in the official v2.4.0 sources.
+      # Rebuild after removing helpers not present in the official latest upstream sources.
       - name: Configure and build Linux 5.4
         run: |
           set -euo pipefail
@@ -356,13 +333,6 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_CUBIC=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_CUBIC=y
-          CONFIG_NET_SCH_FQ=y
-          CONFIG_NET_SCH_DEFAULT=y
-          CONFIG_DEFAULT_PFIFO_FAST=y
           EOF
 
           MAKE_ARGS=(
@@ -389,7 +359,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: SUSFS-v2.4.0-upstream-copy-5.4-test
+          name: SUSFS-latest upstream-upstream-latest-copy-5.4-test
           path: |
             susfs-source-diff/
             susfs-source-manifest.txt
