@@ -148,26 +148,6 @@ index 0a58cf2..9ee992f 100644
  	*filename_user = sh_user_path();
  }
  
-@@ -436,14 +481,14 @@ static __always_inline bool is_su_allowed(const void **ptr_to_check)
- #endif // KSU_CAN_USE_JUMP_LABEL
- #endif
- 
--	// put ret hot on insn pipeline
--	if (likely(ksu_is_seccomp_enabled()))
--		return false;
--
--	// pass through tagged task from setuid hook
-+	// pass through tagged task from setuid hook before checking its inherited seccomp filter
- 	if (test_thread_flag(TIF_KSU_MANAGED))
- 		goto check_ptr;
- 
-+	// Untagged tasks keep the original seccomp restriction.
-+	if (likely(ksu_is_seccomp_enabled()))
-+		return false;
-+
- #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
- 	if (!ksu_is_allow_uid_for_current(current_uid().val))
- 		return false;
 @@ -602,7 +647,7 @@ static noinline int ksyscall_execve_ksud(const char *fn_name, void ***u_argv, vo
  	if (likely(!is_compat_task())) 
  		goto ksyscall_exec;
@@ -222,97 +202,6 @@ index 0a58cf2..9ee992f 100644
  	constexpr char sh[16] = SH_PATH;
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
-diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
-index bd55641..0e2211b 100644
---- a/kernel/hook/setuid_hook.c
-+++ b/kernel/hook/setuid_hook.c
-@@ -1,3 +1,32 @@
-+#include <asm/unistd.h>
-+#include <linux/audit.h>
-+#include <linux/seccomp.h>
-+
-+bool ksu_seccomp_allow_reboot(const struct seccomp_data *sd)
-+{
-+	if (!sd || sd->nr != __NR_reboot ||
-+	    (__u32)sd->args[0] != KSU_INSTALL_MAGIC1)
-+		return false;
-+
-+#if defined(CONFIG_ARM64)
-+	/* Do not exempt compat AArch32 syscall number 142 (_newselect). */
-+	if (sd->arch != AUDIT_ARCH_AARCH64)
-+		return false;
-+#elif defined(CONFIG_ARM)
-+	if (sd->arch != AUDIT_ARCH_ARM)
-+		return false;
-+#endif
-+
-+	if ((__u32)sd->args[1] == KSU_INSTALL_MAGIC2)
-+		return current_uid().val == 0 || is_uid_manager(current_uid().val);
-+
-+#ifdef CONFIG_KSU_SUSFS
-+	if ((__u32)sd->args[1] == SUSFS_MAGIC)
-+		return current_uid().val == 0;
-+#endif
-+	return false;
-+}
-+
- static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
- {
- 	if (!new || !old)
-@@ -13,10 +42,14 @@ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const st
- 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
- 		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
- 
--	// we dont have those new fancy things upstream has
--	// lets just do the original thing where we disable seccomp
--	if (unlikely(is_uid_manager(new_uid)))
--		goto install_ksu_fd;
-+	/* Manager keeps its inherited seccomp filter; only the exact reboot-FD
-+	 * handshake is exempted by ksu_seccomp_allow_reboot(). */
-+	if (unlikely(is_uid_manager(new_uid))) {
-+		pr_info_once("install fd for manager: %d\n", new_uid);
-+		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
-+		return;
-+	}
- 
- 	if (ksu_is_allow_uid_for_current(new_uid))
- 		goto kill_seccomp;
-@@ -25,10 +58,6 @@ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const st
- 	ksu_handle_umount(new, old);
- 	return;
- 
--install_ksu_fd:
--	pr_info("install fd for manager: %d\n", new_uid);
--	ksu_install_fd();
--
- kill_seccomp:
- 	disable_seccomp();
- 	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
-@@ -69,9 +98,9 @@ static int handle_zygote_setresuid(uid_t ruid)
- 	//   ksu manager.
- 	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
- 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
--		disable_seccomp();
--		pr_info("install fd for manager: %d\n", ruid);
-+		pr_info_once("install fd for manager: %d\n", ruid);
- 		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
- 		return 0;
- 	}
- 
-@@ -117,9 +146,9 @@ static int handle_zygote_next_setresuid(uid_t ruid)
- 	//   ksu manager.
- 	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
- 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
--		disable_seccomp();
--		pr_info("install fd for manager: %d\n", ruid);
-+		pr_info_once("install fd for manager: %d\n", ruid);
- 		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
- 		return 0;
- 	}
- 
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 679fe9d..7766652 100644
 --- a/kernel/manager/pkg_observer.c
