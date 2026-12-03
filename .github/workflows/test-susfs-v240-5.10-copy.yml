@@ -11,7 +11,7 @@ on:
       - 'lemonadep.sukisu-latest-kpm.patch'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: susfs-v240-upstream-copy-test
@@ -287,6 +287,31 @@ jobs:
           name: SUSFS-v240-final-patch-pair
           path: updated-patches/
           archive: true
+
+      - name: Checkout production patch branch
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}
+          ref: lineage-24.0
+          path: formal_patch_repo
+          fetch-depth: 1
+          token: ${{ github.token }}
+
+      - name: Replace production patch pair
+        run: |
+          set -euo pipefail
+          cp updated-patches/lemonadep.kernel-latest-kpm.patch formal_patch_repo/
+          cp updated-patches/lemonadep.sukisu-latest-kpm.patch formal_patch_repo/
+          cd formal_patch_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lemonadep.kernel-latest-kpm.patch lemonadep.sukisu-latest-kpm.patch
+          if git diff --cached --quiet; then
+            echo "Patch pair already matches the generated result."
+          else
+            git commit -m "Update SUSFS v2.4.0 upstream patches for Linux 5.4"
+            git push origin HEAD:lineage-24.0
+          fi
 
       - name: Setup Google Clang
         run: |
