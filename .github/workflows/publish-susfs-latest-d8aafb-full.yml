@@ -46,6 +46,17 @@ jobs:
           cp tested-patches/lemonadep.kernel-new.patch .
           cp tested-patches/lemonadep.sukisu-new.patch .
 
+          PATCH_TMP="$(mktemp)"
+          {
+            echo "# OnePlus 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4"
+            echo "# SUSFS upstream: simonpunk/susfs4ksu gki-android12-5.10"
+            echo "# SUSFS commit: 6205b1e5c24710b3b07505a2e6984dbba7dcf6a6 (2026-11-28)"
+            echo "# 5.4 compatibility: fsnotify handle_event/free_mark, required headers and macro parentheses."
+            echo "# Migration-only atomic_open UID bypass and lazy SELinux SID initializer are removed."
+            cat lemonadep.kernel-new.patch
+          } > "$PATCH_TMP"
+          mv "$PATCH_TMP" lemonadep.kernel-new.patch
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add lemonadep.kernel-new.patch lemonadep.sukisu-new.patch
