@@ -1,18 +1,8 @@
-# 一加 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4
-# SukiSU builtin-new 配套适配补丁（KPM 编译限制版）
-# 本文件用于将适配改动应用到工作流固定拉取的 SukiSU 源码提交 ff3502b14d701d4151d8d77caa8360ceca1a1967。
-# 本补丁与 lemonadep.kernel-latest-kpm.patch 配套使用；本文件修改的是 SukiSU 源码，不是内核源码树。
-#
-# KPM 编译限制：只有当内核版本为 Linux 5.10 或更高，并且 CONFIG_KPM 已启用时，才会定义 KSU_CAN_USE_KPM。
-# 当前目标内核为 Linux 5.4，工作流同时将 CONFIG_KPM 关闭，因此 KPM 头文件、实现代码和扩展处理器都不会进入内核编译。
-# 配套内核补丁负责内核侧的 SukiSU + SUSFS 集成；本补丁负责 SukiSU 源码侧的兼容适配及 KPM 编译入口限制。
-
-
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
-index 50f3c4a..5f53197 100644
+index 6c673a8b6117a6a56d66fc84032ce3ae3ba44eef..3a663847f212260334fd604bfb6fd666fd6bc229 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
 +++ b/kernel/extension/dynamic_sig_fallback.c
-@@ -83,7 +83,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+@@ -73,7 +73,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
      struct fb_dir_ctx *c = container_of(ctx, struct fb_dir_ctx, ctx);
      char dirpath[DATA_PATH_LEN];
  
@@ -22,7 +12,7 @@ index 50f3c4a..5f53197 100644
          return FILLDIR_ACTOR_CONTINUE; // Skip "." and ".."
  
      if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) && !strncmp(name + namelen - 4, ".tmp", 4)) {
-@@ -96,13 +97,13 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+@@ -86,13 +87,13 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
          return FILLDIR_ACTOR_CONTINUE;
      }
  
@@ -39,11 +29,10 @@ index 50f3c4a..5f53197 100644
  
          if (!p) {
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
-index 0a58cf2..9ee992f 100644
+index 0a58cf219f6270617977cac0cf5b4c58558876ab..5ec786b3db62725788df310d88643d1f556e9cf7 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -40,8 +40,13 @@ bool ksu_su_compat_enabled __read_mostly = true;
- 
+@@ -41,6 +41,11 @@ bool ksu_su_compat_enabled __read_mostly = true;
  static const char su_path[] = SU_PATH;
  static const char sh_path[] = SH_PATH;
  static const char ksud_path[] = KSUD_PATH;
@@ -55,7 +44,6 @@ index 0a58cf2..9ee992f 100644
  #else
  static bool ksu_su_compat_enabled __read_mostly = true;
  #endif
- 
 @@ -156,7 +161,7 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
  		return -EINVAL;
  	}
@@ -65,7 +53,7 @@ index 0a58cf2..9ee992f 100644
  
  #ifdef CONFIG_KSU_FEATURE_SULOG
  	ksu_sulog_emit(KSU_SULOG_EVENT_SUCOMPAT, NULL, 0, GFP_KERNEL);
-@@ -210,6 +215,46 @@
+@@ -210,6 +215,46 @@ int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
  	return 0;
  }
  
@@ -211,23 +199,60 @@ index 0a58cf2..9ee992f 100644
  	constexpr char sh[16] = SH_PATH;
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
+diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+index cfb9263b0b1baf046a03a20206003ebc0fba3793..ea7522581b581518fb3eb84fcfb1580c70c83627 100644
+--- a/kernel/kernel_compat.h
++++ b/kernel/kernel_compat.h
+@@ -365,13 +365,11 @@ struct ksu_static_key_true_false { struct static_key key; };
+ #endif
+ 
+ /*
+- * KPM (extension/kpm) relies on kernel interfaces that are supported from
+- * 3.10 onwards.  Compile its call sites out below that, regardless of
+- * CONFIG_KPM, so older trees never pull in its headers, code or runtime
+- * hooks.  CPU spoof is not gated: cpu_spoof.c selects the kernel ABI it needs
+- * per version and works back to 3.4.
++ * KPM requires Linux 5.10+ and CONFIG_KPM. Otherwise its headers, code
++ * and extension handler stay out of the unity build. CPU spoof remains
++ * available on older kernels.
+  */
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)
+ #define KSU_CAN_USE_KPM
+ #endif
+ 
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 679fe9d..7766652 100644
+index 679fe9d3e0e9682961aa04c17772843040f0ca49..534056654b9d693d5eb69f2e83ad16a6ebb9464a 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -110,6 +110,10 @@ static inline void ksu_rename_observer(struct dentry *old_dentry, struct dentry
+@@ -57,10 +57,6 @@ static noinline void ksu_rename_observer_slow(struct dentry *old_dentry, struct
+ 	// Renew the priority uid bitmap filter after packages.list changed
+ 	susfs_parse_priority_app_strings();
+ #endif
+-#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)
+-	// Renew the sus path uid bitmap filter after packages.list changed
+-	susfs_parse_sus_path_app_strings();
+-#endif // CONFIG_KSU_SUSFS_SUS_PATH && CMD_SUSFS_SET_SUS_PATH_UID_FILTER
+ 	return;
+ }
+ 
+@@ -110,10 +106,10 @@ static inline void ksu_rename_observer(struct dentry *old_dentry, struct dentry
  
  	pr_info("renameat: %s -> %s, /data/system d_inode: 0x%lx \n", old_dentry->d_iname, new_dentry->d_iname, system_dir_inode_ptr);
  	track_throne(false);
+-#if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
+-	// Renew the sus path uid bitmap filter after packages.list changed
+-	susfs_parse_sus_path_app_strings();
+-#endif // CONFIG_KSU_SUSFS_SUS_PATH
 +#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 +	/* Refresh the priority UID bitmap after packages.list changes. */
 +	susfs_parse_priority_app_strings();
 +#endif
- #if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
- 	// Renew the sus path uid bitmap filter after packages.list changed
- 	susfs_parse_sus_path_app_strings();
+ 	return;
+ 
+ slow_path:
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
-index 4c44cc8..a2e18d3 100644
+index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e102d1ee6a 100644
 --- a/kernel/policy/app_profile.c
 +++ b/kernel/policy/app_profile.c
 @@ -85,12 +85,12 @@ static int escape_to_root(bool is_forced)
@@ -246,7 +271,7 @@ index 4c44cc8..a2e18d3 100644
  	}
  
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
-index 6acac71..815eb68 100644
+index 6acac7158444e21ef795c2ca4579ed5e5ac2fe9e..815eb68b42e965ca71f8b34cc88ef795e2a3c518 100644
 --- a/kernel/selinux/selinux.c
 +++ b/kernel/selinux/selinux.c
 @@ -334,7 +334,7 @@ bool susfs_is_current_zygote_next_domain(void)
@@ -259,7 +284,7 @@ index 6acac71..815eb68 100644
  
  bool susfs_is_current_init_domain(void)
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index d171463..e401e60 100644
+index d171463335ae1823a93588fd05d14ce0f1969899..e401e6060c0ec8e08523de5ac007ad2764c791f2 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -345,9 +345,15 @@ static bool add_rule_raw(struct policydb *db, struct type_datum *src, struct typ
@@ -282,7 +307,7 @@ index d171463..e401e60 100644
  
  		if (invert) {
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index a6d606a..0cc4695 100644
+index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..a50d22a676cf301e1c9b2838eb48e8fc8757f05c 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -7,7 +7,7 @@ struct ksu_driver_context {
@@ -303,14 +328,23 @@ index a6d606a..0cc4695 100644
  	return fd;
  }
  
-@@ -179,9 +179,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+@@ -99,9 +99,6 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+ 		case CMD_SUSFS_ADD_SUS_PATH_LOOP:
+ 			susfs_add_sus_path_loop(arg);
+ 			return 0;
+-		case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:
+-			susfs_set_sus_path_uid_filter(arg);
+-			return 0;
+ #endif // CONFIG_KSU_SUSFS_SUS_PATH
+ #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ 		case CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS:
+@@ -179,9 +176,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
  	void __user *arg4 = (void __user *)*arg;
  
  	if (magic2 == KSU_INSTALL_MAGIC2) {
 -		int fd = ksu_install_fd();
 +		int fd;
- 
--		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
++
 +		/* ksud starts as root; later requests must come from a manager UID. */
 +		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
 +			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
@@ -318,27 +352,9 @@ index a6d606a..0cc4695 100644
 +			return -EPERM;
 +		}
 +		fd = ksu_install_fd();
-+
+ 
+-		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
 +		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
  		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
  			pr_err("install ksu fd reply err\n");
  			ksu_close_fd(fd);
-
-diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
---- a/kernel/kernel_compat.h
-+++ b/kernel/kernel_compat.h
-@@ -367,11 +367,9 @@
- /*
-- * KPM (extension/kpm) relies on kernel interfaces that are supported from
-- * 3.10 onwards.  Compile its call sites out below that, regardless of
-- * CONFIG_KPM, so older trees never pull in its headers, code or runtime
-- * hooks.  CPU spoof is not gated: cpu_spoof.c selects the kernel ABI it needs
-- * per version and works back to 3.4.
-+ * KPM requires Linux 5.10+ and CONFIG_KPM. Otherwise its headers, code
-+ * and extension handler stay out of the unity build. CPU spoof remains
-+ * available on older kernels.
-  */
--#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)
- #define KSU_CAN_USE_KPM
- #endif
