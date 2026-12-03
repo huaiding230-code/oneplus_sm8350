@@ -262,6 +262,31 @@ jobs:
             fi
           done
 
+          # Generate the complete, final patch pair from this tested source tree.
+          # Do not carry the build-only SukiSU Kconfig symlink into the kernel patch.
+          git -C "$KERNEL" checkout -- drivers/Kconfig
+          git -C "$KERNEL" add -N \
+            fs/proc/bootconfig.c \
+            include/linux/bootconfig.h \
+            lib/bootconfig.c \
+            fs/susfs.c \
+            include/linux/susfs.h \
+            include/linux/susfs_def.h
+          mkdir -p "${GITHUB_WORKSPACE}/updated-patches"
+          git -C "$KERNEL" diff --binary --full-index HEAD \
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+          git -C "$KERNEL/KernelSU" add -N -A
+          git -C "$KERNEL/KernelSU" diff --binary --full-index HEAD \
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          {
+            echo "Kernel patch:"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+            echo "SukiSU patch:"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          } | tee "${GITHUB_WORKSPACE}/updated-patches/patch-manifest.txt"
+
       # Rebuild after removing helpers not present in the official v2.4.0 sources.
       - name: Configure and build Linux 5.4
         run: |
