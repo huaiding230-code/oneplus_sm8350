@@ -1,4 +1,4 @@
-name: preflight-builtin-full-8447.yml
+name: preflight-builtin-full.yml
 
 on:
   workflow_dispatch:
@@ -9,8 +9,6 @@ on:
       - 'lemonadep.kernel-new.patch'
       - 'lemonadep.sukisu-new.patch'
       - '.github/workflows/lemonadep.builtin.full.yml'
-      - '.github/workflows/preflight-builtin-full-8447.yml'
-
 permissions:
   contents: read
 
