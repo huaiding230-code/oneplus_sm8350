@@ -38,12 +38,6 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: Setup Google Clang
-        run: |
-          mkdir -p toolchain/clang
-          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
-          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
-
       - name: Apply current kernel and SukiSU patches
         run: |
           set -euo pipefail
@@ -287,6 +281,19 @@ jobs:
             sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
           } | tee "${GITHUB_WORKSPACE}/updated-patches/patch-manifest.txt"
 
+      - name: Upload generated final patch pair
+        uses: actions/upload-artifact@v7
+        with:
+          name: SUSFS-v240-final-patch-pair
+          path: updated-patches/
+          archive: true
+
+      - name: Setup Google Clang
+        run: |
+          mkdir -p toolchain/clang
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+
       # Rebuild after removing helpers not present in the official v2.4.0 sources.
       - name: Configure and build Linux 5.4
         run: |
@@ -354,7 +361,6 @@ jobs:
           path: |
             susfs-source-diff/
             susfs-source-manifest.txt
-            updated-patches/
             kernel-build.log
             out/arch/arm64/boot/Image
             out/.config
