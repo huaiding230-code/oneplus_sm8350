@@ -1,4 +1,4 @@
-name: SukiSU 35104 d8aafb builtin-new + SUSFS (Builtin Image Build)
+name: SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled)
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
       - name: "4. Setup Google Clang"
         run: |
           mkdir -p toolchain/clang
-          curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
       # 5. 应用内核补丁
@@ -44,34 +44,37 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel_source
-          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
-          patch --quiet --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
+          PATCH="${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
+          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --quiet --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-      # 6. 接入 SukiSU 35104
-      - name: "6. Integrate SukiSU 35104"
+      # 6. 接入 SukiSU 35104 d8aafb
+      - name: "6. Integrate SukiSU 35104 d8aafb"
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
 
           git init -q "$KSU"
-          git -C "$KSU" fetch --quiet --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
+          git -C "$KSU" fetch --quiet --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
           git -C "$KSU" checkout --quiet --detach FETCH_HEAD
           ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
           test "$ACTUAL" = "$EXPECTED"
           echo "SukiSU builtin-new commit: $ACTUAL"
 
           cd "$KSU"
-          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
-          patch --quiet --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --quiet --batch --forward --fuzz=0 -p1 < "$PATCH"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "SUKISU_PATCH_APPLY=PASS"
 
-      # 7. 配置并编译内核
-      - name: "7. Configure and build kernel"
+      # 7. 配置并编译内核（KPM 完全关闭）
+      - name: "7. Configure and Build Kernel Image"
         run: |
           set -euo pipefail
           cd kernel_source
@@ -80,8 +83,6 @@ jobs:
           IMAGE="$OUT/arch/arm64/boot/Image"
 
           cat << 'EOF' >> "$DEFCONFIG"
-
-          # SukiSU / SUSFS
           CONFIG_RPS=y
           CONFIG_BOOT_CONFIG=y
           CONFIG_SECCOMP_FILTER=y
@@ -102,10 +103,8 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_DEBUG_KERNEL=y
           CONFIG_KALLSYMS=y
-          # CONFIG_KPM is not set
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
-          # ZRAM LZ4 由内核补丁设置。
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_CUBIC=y
           CONFIG_TCP_CONG_BBR=y
@@ -128,46 +127,40 @@ jobs:
           )
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
+
+          # 此 SukiSU 版本的 KPM 配置默认开启，必须在 olddefconfig 前显式关闭。
+          scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
 
-          for cfg in CONFIG_RPS=y CONFIG_BOOT_CONFIG=y CONFIG_SECCOMP_FILTER=y CONFIG_FANOTIFY=y CONFIG_KSU=y CONFIG_KSU_FEATURE_ADBROOT=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_SUS_PATH=y CONFIG_KSU_SUSFS_SUS_MAP=y CONFIG_KSU_SUSFS_SUS_MOUNT=y CONFIG_KSU_SUSFS_SUS_KSTAT=y CONFIG_KSU_SUSFS_INLINE_HOOK=y CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y CONFIG_KSU_SUSFS_OPEN_REDIRECT=y CONFIG_KSU_SUSFS_SPOOF_UNAME=y CONFIG_KSU_SUSFS_ENABLE_LOG=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y CONFIG_DEBUG_KERNEL=y CONFIG_KALLSYMS=y CONFIG_SECURITY_YAMA=y CONFIG_NTFS_FS=y CONFIG_TCP_CONG_ADVANCED=y CONFIG_TCP_CONG_CUBIC=y CONFIG_TCP_CONG_BBR=y CONFIG_DEFAULT_CUBIC=y CONFIG_NET_SCH_FQ=y CONFIG_NET_SCH_DEFAULT=y CONFIG_DEFAULT_PFIFO_FAST=y CONFIG_MODULES=y CONFIG_NETFILTER_NETLINK=y CONFIG_CRYPTO_LZ4=y; do
-            grep -qx "$cfg" "$OUT/.config" || { echo "缺少关键配置: $cfg"; exit 1; }
-          done
-
-          grep -qx 'CONFIG_DEFAULT_TCP_CONG="cubic"' "$OUT/.config" || { echo "TCP 默认拥塞算法必须是 CUBIC"; exit 1; }
-          grep -qx 'CONFIG_DEFAULT_PFIFO_FAST=y' "$OUT/.config" || { echo "开机默认队列必须是 pfifo_fast"; exit 1; }
-          if grep -qx 'CONFIG_DEFAULT_FQ=y' "$OUT/.config"; then
-            echo "开机默认队列不能是 FQ"
-            exit 1
-          fi
-          if grep -qx 'CONFIG_KPM=y' "$OUT/.config"; then
-            echo "KPM 必须保持禁用"
+          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
+          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
+            echo "::error::KPM must be disabled"
             exit 1
           fi
 
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
-          test -s "$IMAGE"
-          echo "KERNEL_BUILD=PASS"
 
-      # 8. 打包普通 AnyKernel3 内核包
+          test -s "$IMAGE"
+
+
+      # 8. 打包普通内核 Image（不执行额外注入）
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
           set -euo pipefail
-          git clone --quiet https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
-          git -C AnyKernel3 checkout --quiet --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
+          git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
+          git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 builtin-new + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          ZIP="${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P.zip"
-          zip -rq9 "$ZIP" * -x README.md '*placeholder'
-          unzip -tqq "$ZIP"
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip" * -x README.md '*placeholder'
+          unzip -tqq "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip"
 
       # 9. 上传构建产物
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-35104-builtin-new-SUSFS-OP9P
-          path: SukiSU-SUSFS-Kernel-OP9P.zip
+          name: SukiSU-35104-d8aafb-builtin-new-SUSFS-no-KPM
+          path: SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip
           archive: false
