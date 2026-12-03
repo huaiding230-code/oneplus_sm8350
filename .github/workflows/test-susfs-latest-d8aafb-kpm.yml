@@ -51,6 +51,19 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+
+          # 确认 d8aafb 的 Linux 5.4 SELinux 旧内核路径包含 SID 初始化修复。
+          python3 - "$KSU/kernel/selinux/rules.c" <<'PY'
+          import pathlib
+          import re
+          import sys
+          p = pathlib.Path(sys.argv[1])
+          source = p.read_text()
+          match = re.search(r"(?ms)^out_flush:\\s*(.*?)(?=^#endif)", source)
+          if not match or "susfs_set_batch_sid();" not in match.group(1):
+              raise SystemExit("d8aafb rules.c 缺少 out_flush 中的 susfs_set_batch_sid()；停止生成补丁，不能假定 SID 已初始化")
+          print("SID_INIT_CHECK=PASS (d8aafb rules.c out_flush)")
+          PY
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -96,33 +109,6 @@ jobs:
               raise SystemExit("unexpected upstream susfs_def.h include block")
           index = lines.index(needle) + 1
           lines[index:index] = ["#include <linux/cred.h>", "#include <linux/thread_info.h>"]
-
-          slash = chr(92)
-          macro_names = [
-              "SUSFS_IS_INODE_SUS_MAP",
-              "SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK",
-              "SUSFS_IS_INODE_OPEN_REDIRECT",
-          ]
-          for name in macro_names:
-              start = next((i for i, line in enumerate(lines)
-                            if line.startswith(f"#define {name}(inode)")), None)
-              if start is None or not lines[start].rstrip().endswith(slash):
-                  raise SystemExit(f"missing upstream macro: {name}")
-              end = start + 1
-              parts = []
-              while end < len(lines):
-                  part = lines[end].strip()
-                  continued = part.endswith(slash)
-                  if continued:
-                      part = part[:-1].rstrip()
-                  parts.append(part)
-                  end += 1
-                  if not continued:
-                      break
-              else:
-                  raise SystemExit(f"unterminated upstream macro: {name}")
-              expression = " ".join(parts)
-              lines[start:end] = [f"#define {name}(inode) {slash}", f"        ({expression})"]
 
           p.write_text("\n".join(lines) + "\n")
           PY
@@ -279,6 +265,10 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel_source
+          # 补丁生成阶段会还原 drivers/Kconfig；真正编译前必须重新接入 SukiSU Kconfig。
+          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || \\
+            sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          test -f drivers/kernelsu/Kconfig
           OUT="${GITHUB_WORKSPACE}/out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
           IMAGE="$OUT/arch/arm64/boot/Image"
@@ -321,10 +311,38 @@ jobs:
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
           scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
+
+          # 禁止出现“脚本跑完但 KSU/SUSFS 没进入 .config”的假成功。
+          for symbol in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH \\
+                        CONFIG_KSU_SUSFS_SUS_MAP CONFIG_KSU_SUSFS_SUS_MOUNT \\
+                        CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_OPEN_REDIRECT \\
+                        CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; do
+            grep -qx "${symbol}=y" "$OUT/.config" || {
+              echo "CONFIG_CHECK_FAILED: ${symbol} is not enabled" >&2
+              exit 1
+            }
+          done
+          grep -qx '# CONFIG_KPM is not set' "$OUT/.config" || {
+            echo "CONFIG_CHECK_FAILED: KPM is not disabled" >&2
+            exit 1
+          }
+          echo "KSU_SUSFS_CONFIG_CHECK=PASS"
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)" 2>&1 | tee "${GITHUB_WORKSPACE}/kernel-build.log"
           test -s "$IMAGE"
+          test -s "$OUT/fs/susfs.o" || {
+            echo "BUILD_CHECK_FAILED: fs/susfs.o was not built" >&2
+            exit 1
+          }
+          KSU_OBJECT="$(find "$OUT/drivers/kernelsu" -type f -name '*.o' -print -quit)"
+          test -n "$KSU_OBJECT" || {
+            echo "BUILD_CHECK_FAILED: no SukiSU object was built" >&2
+            exit 1
+          }
+          echo "SUSFS_OBJECT_CHECK=PASS: $OUT/fs/susfs.o"
+          echo "SUKISU_OBJECT_CHECK=PASS: $KSU_OBJECT"
+          cp "$OUT/.config" "${GITHUB_WORKSPACE}/kernel-config.txt"
 
       - name: Upload source comparison and build result
         if: always()
@@ -335,7 +353,8 @@ jobs:
             susfs-source-diff/
             susfs-source-manifest.txt
             kernel-build.log
+            kernel-config.txt
             out/arch/arm64/boot/Image
-            out/.config
+            kernel-config.txt
           if-no-files-found: warn
           archive: true
