@@ -22,7 +22,7 @@ jobs:
       - name: Checkout production patch branch
         uses: actions/checkout@v5
         with:
-          repository: ${ github.repository }
+          repository: ${{ github.repository }}
           ref: lineage-24.0
           path: production
           fetch-depth: 1
@@ -31,18 +31,18 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: SUSFS-latest-d8aafb-full-patch-pair
-          repository: ${ github.repository }
+          repository: ${{ github.repository }}
           run-id: 47134758746
-          github-token: ${ secrets.GITHUB_TOKEN }
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: candidate/full
 
       - name: Download latest-kpm candidate patch pair
         uses: actions/download-artifact@v5
         with:
           name: SUSFS-latest-d8aafb-latest-kpm-patch-pair
-          repository: ${ github.repository }
+          repository: ${{ github.repository }}
           run-id: 47135128056
-          github-token: ${ secrets.GITHUB_TOKEN }
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: candidate/latest-kpm
 
       - name: Verify both variants contain the same d8aafb-based patch pair
