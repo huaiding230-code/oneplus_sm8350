@@ -91,6 +91,50 @@ jobs:
           test "${#UPSTREAM_HEADERS[@]}" -gt 0
           cp "${UPSTREAM_HEADERS[@]}" "$KERNEL/include/linux/"
 
+          # Linux 5.4 needs these declarations at this header include site.
+          # Keep the upstream v2.4.0 contents otherwise unchanged.
+          python3 - "$KERNEL/include/linux/susfs_def.h" <<'PY'
+          import pathlib
+          import sys
+
+          p = pathlib.Path(sys.argv[1])
+          lines = p.read_text().splitlines()
+          needle = "#include <linux/string.h>"
+          if lines.count(needle) != 1:
+              raise SystemExit("unexpected upstream susfs_def.h include block")
+          index = lines.index(needle) + 1
+          lines[index:index] = ["#include <linux/cred.h>", "#include <linux/thread_info.h>"]
+
+          slash = chr(92)
+          macro_names = [
+              "SUSFS_IS_INODE_SUS_MAP",
+              "SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK",
+              "SUSFS_IS_INODE_OPEN_REDIRECT",
+          ]
+          for name in macro_names:
+              start = next((i for i, line in enumerate(lines)
+                            if line.startswith(f"#define {name}(inode)")), None)
+              if start is None or not lines[start].rstrip().endswith(slash):
+                  raise SystemExit(f"missing upstream macro: {name}")
+              end = start + 1
+              parts = []
+              while end < len(lines):
+                  part = lines[end].strip()
+                  continued = part.endswith(slash)
+                  if continued:
+                      part = part[:-1].rstrip()
+                  parts.append(part)
+                  end += 1
+                  if not continued:
+                      break
+              else:
+                  raise SystemExit(f"unterminated upstream macro: {name}")
+              expression = " ".join(parts)
+              lines[start:end] = [f"#define {name}(inode) {slash}", f"        ({expression})"]
+
+          p.write_text("\n".join(lines) + "\n")
+          PY
+
           {
             echo "SUSFS official repository: https://gitlab.com/simonpunk/susfs4ksu"
             echo "SUSFS pinned commit: $SUSFS_COMMIT"
