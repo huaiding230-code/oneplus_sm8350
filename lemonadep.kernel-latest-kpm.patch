@@ -1,3 +1,8 @@
+# OnePlus 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4
+# SUSFS upstream: simonpunk/susfs4ksu, gki-android12-5.10, v2.4.0
+# Pinned source commit: 5436438b5cc77f146e04f71070da153dabe17a9d
+# 5.4 compatibility is limited to fsnotify handle_event, header declarations and macro parentheses.
+# Obsolete SUS_PATH UID-filter and migration-only atomic_open/SID helpers are excluded.
 diff --git a/block/ioprio.c b/block/ioprio.c
 index d70980d85c551cc72a01a78f1c60547dd6266280..41183828f9976612275112b6a174de0a3fd5e7a1 100644
 --- a/block/ioprio.c
