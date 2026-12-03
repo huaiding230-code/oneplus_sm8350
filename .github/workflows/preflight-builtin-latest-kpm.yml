@@ -1,4 +1,4 @@
-name: SukiSU 35104 d8aafb builtin-new + KPM-disabled Preflight
+name: SukiSU ff3502 builtin + KPM-disabled Preflight
 
 on:
   workflow_dispatch:
@@ -15,12 +15,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-new-kpm-preflight-${{ github.ref }}
+  group: builtin-latest-kpm-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: Check d8aafb SukiSU with KPM disabled
+    name: Check ff3502 SukiSU with KPM disabled
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
@@ -40,10 +40,10 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: "3. Verify d8aafb new-patch references and KPM-disabled workflow"
+      - name: "3. Verify ff3502 pins and KPM-disabled workflow"
         run: |
           set -euo pipefail
-          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
 
           test -s "$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
@@ -54,9 +54,12 @@ jobs:
           grep -Fq 'lemonadep.kernel-new.patch' "$FULL"
           grep -Fq 'lemonadep.sukisu-new.patch' "$FULL"
           grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
+          grep -Fq -- '-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
+          grep -Fq -- '+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
+
           ! grep -Eq 'CONFIG_KPM=y|Image[.]kp|kpimg|kptools|KernelPatch|kernelpatch' "$FULL"
 
-          echo "WORKFLOW_D8AAFB_KPM_DISABLED=PASS"
+          echo "WORKFLOW_FF3502_KPM_DISABLED=PASS"
 
       - name: "4. Preflight and apply kernel-new.patch"
         run: |
@@ -69,12 +72,13 @@ jobs:
 
           test -f fs/susfs.c
           test -f include/linux/susfs.h
+          test -f include/linux/ksu_selinux_hide.h
           echo "KERNEL_LATEST_PATCH=PASS"
 
-      - name: "5. Checkout exact SukiSU 35104 d8aafb source"
+      - name: "5. Checkout exact SukiSU ff3502 source"
         run: |
           set -euo pipefail
-          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
           git init -q "$KSU"
@@ -97,7 +101,16 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-          echo "SUKISU_NEW_PATCH=PASS"
+          grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$KSU/kernel/kernel_compat.h"
+          grep -Fq '#ifdef KSU_CAN_USE_KPM' kernel/core/unity.h
+          grep -Fq '#include "extension/kpm/kpm.c"' kernel/core/unity.h
+
+          test -f kernel/kbuild-config/kpm.mk
+          grep -Fq 'config KPM' kernel/Kconfig
+          grep -Fq 'default y' kernel/Kconfig
+          grep -A1 -F '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' kernel/kernel_compat.h | grep -Fq '#define KSU_CAN_USE_KPM'
+          echo "SUKISU_FF3502_PATCH=PASS"
+          echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
 
       - name: "7. Verify Kbuild integration and effective KPM-disabled config"
         run: |
@@ -124,6 +137,7 @@ jobs:
 
           grep -qx 'CONFIG_KSU=y' "$OUT/.config"
           grep -qx 'CONFIG_KSU_SUSFS=y' "$OUT/.config"
+          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
           if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
             echo "::error::KPM is enabled in the preflight configuration"
             exit 1
@@ -131,6 +145,8 @@ jobs:
           grep -qx 'CONFIG_KALLSYMS=y' "$OUT/.config"
           grep -qx 'CONFIG_KALLSYMS_ALL=y' "$OUT/.config"
 
+          grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c
+          grep -Fq 'ksu_selinux_hide_select_state' include/linux/ksu_selinux_hide.h
           git diff --check
 
           echo "KBUILD_INTEGRATION=PASS"
@@ -147,5 +163,5 @@ jobs:
 
       - name: "9. Preflight Result"
         run: |
-          echo "SukiSU 35104 d8aafb and kernel/SUSFS new patches passed preflight."
-          echo "KPM is explicitly disabled for this Linux 5.4 build."
+          echo "SukiSU ff3502 and kernel/SUSFS patches passed preflight."
+          echo "KPM is disabled and excluded by the Linux 5.10 gate."
