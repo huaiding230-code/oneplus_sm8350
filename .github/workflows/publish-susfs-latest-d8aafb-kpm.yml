@@ -36,6 +36,14 @@ jobs:
           github-token: \${{ secrets.GITHUB_TOKEN }}
           path: tested-patches
 
+      - name: Reject stale SUSFS candidate patches
+        run: |
+          set -euo pipefail
+          PATCH="tested-patches/lemonadep.kernel-latest-kpm.patch"
+          grep -Fq 'tmp_entry->type_value == type_value' "$PATCH"
+          grep -Fq 'static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);' "$PATCH"
+          grep -Fq 'h *= 0x85ebca6b;' "$PATCH"
+
       - name: Checkout clean Linux 5.4 source for zero-fuzz preflight
         uses: actions/checkout@v5
         with:
