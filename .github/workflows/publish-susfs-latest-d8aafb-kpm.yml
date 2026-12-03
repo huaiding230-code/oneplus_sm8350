@@ -13,6 +13,10 @@ permissions:
   actions: read
   contents: write
 
+concurrency:
+  group: publish-latest-susfs-lineage-24.0
+  cancel-in-progress: false
+
 jobs:
   publish:
     if: \${{ github.event.workflow_run.conclusion == 'success' }}
