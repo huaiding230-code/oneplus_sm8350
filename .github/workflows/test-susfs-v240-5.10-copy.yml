@@ -262,6 +262,7 @@ jobs:
             fi
           done
 
+      # Rebuild after removing helpers not present in the official v2.4.0 sources.
       - name: Configure and build Linux 5.4
         run: |
           set -euo pipefail
