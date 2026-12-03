@@ -1,4 +1,4 @@
-name: SUSFS latest upstream upstream 5.10 source on 5.4 test
+name: SUSFS latest upstream on d8aafb full-patch build
 
 on:
   workflow_dispatch:
@@ -40,17 +40,17 @@ jobs:
         run: |
           set -euo pipefail
           cd kernel_source
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
           KSU="$PWD/KernelSU"
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 \
             https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
-            ff3502b14d701d4151d8d77caa8360ceca1a1967
+            d8aafb76eeef070dad2dc39161ddf922545fce90
           git -C "$KSU" checkout --detach FETCH_HEAD
-          test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
           cd "$KSU"
-          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-latest-kpm.patch"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -129,12 +129,12 @@ jobs:
 
           # Linux 5.4 fsnotify API adapter: keep upstream handler logic.
           KSU="$KERNEL/KernelSU"
-          python3 - "$KERNEL/fs/susfs.c" "$KSU/kernel/manager/pkg_observer.c" "$KSU/kernel/supercall/supercall.c" "$KERNEL/fs/namei.c" "$KERNEL/security/selinux/avc.c" <<'PY'
+          python3 - "$KERNEL/fs/susfs.c" "$KERNEL/fs/namei.c" "$KERNEL/security/selinux/avc.c" <<'PY'
           import pathlib
           import re
           import sys
 
-          susfs_c, pkg_observer, supercall, namei_c, avc_c = map(pathlib.Path, sys.argv[1:])
+          susfs_c, namei_c, avc_c = map(pathlib.Path, sys.argv[1:])
           source = susfs_c.read_text()
 
           old_signature = re.compile(
@@ -169,39 +169,6 @@ jobs:
           if count != 1:
               raise SystemExit(f"expected one upstream fsnotify ops table, found {count}")
           susfs_c.write_text(source)
-
-          # The latest upstream restored SUS_PATH UID Filter.
-          # Reconnect its package observer refreshes and supercall dispatch removed
-          # from the previous v2.4.0-based migration patch.
-          pkg = pkg_observer.read_text()
-          priority_block = re.compile(
-              r"(?m)(^[ \t]*#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n"
-              r"(?:[^\n]*\n)*?^[ \t]*susfs_parse_priority_app_strings\(\);\n"
-              r"^[ \t]*#endif)"
-          )
-          sus_path_refresh = (
-              "\n#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)\n"
-              "\t// Refresh the SUS_PATH UID bitmap after packages.list changes.\n"
-              "\tsusfs_parse_sus_path_app_strings();\n"
-              "#endif"
-          )
-          pkg, count = priority_block.subn(lambda m: m.group(1) + sus_path_refresh, pkg)
-          if count != 2:
-              raise SystemExit(f"expected two priority UID refresh blocks for SUS_PATH restoration, found {count}")
-          pkg_observer.write_text(pkg)
-
-          dispatch = (
-              "\t\tcase CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n"
-              "\t\t\tsusfs_set_sus_path_uid_filter(arg);\n"
-              "\t\t\treturn 0;\n"
-          )
-          sc = supercall.read_text()
-          marker = "\t\tcase CMD_SUSFS_ADD_SUS_PATH_LOOP:\n\t\t\tsusfs_add_sus_path_loop(arg);\n\t\t\treturn 0;\n"
-          if sc.count(marker) != 1:
-              raise SystemExit("expected one SUS_PATH_ADD_LOOP dispatch block")
-          sc = sc.replace(marker, marker + dispatch)
-          supercall.write_text(sc)
-
 
           # The global UID-scheme atomic_open bypass was migration-only code;
           # it is absent from upstream latest upstream, so restore the 5.4 VFS branch.
@@ -275,30 +242,29 @@ jobs:
             include/linux/susfs_def.h
           mkdir -p "${GITHUB_WORKSPACE}/updated-patches"
           git -C "$KERNEL" diff --binary --full-index HEAD \
-            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-new.patch"
           git -C "$KERNEL/KernelSU" diff --binary --full-index HEAD -- \
             kernel/extension/dynamic_sig_fallback.c \
             kernel/feature/sucompat.c \
-            kernel/kernel_compat.h \
-            kernel/manager/pkg_observer.c \
+                        kernel/manager/pkg_observer.c \
             kernel/policy/app_profile.c \
             kernel/selinux/selinux.c \
             kernel/selinux/sepolicy.c \
             kernel/supercall/supercall.c \
-            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
-          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
-          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-new.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-new.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-new.patch"
           {
             echo "Kernel patch:"
-            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-new.patch"
             echo "SukiSU patch:"
-            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-new.patch"
           } | tee "${GITHUB_WORKSPACE}/updated-patches/patch-manifest.txt"
 
       - name: Upload generated final patch pair
         uses: actions/upload-artifact@v7
         with:
-          name: SUSFS-latest-final-patch-pair
+          name: SUSFS-latest-d8aafb-full-patch-pair
           path: updated-patches/
           archive: true
 
@@ -364,7 +330,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: SUSFS-latest upstream-upstream-latest-copy-5.4-test
+          name: SUSFS-latest-d8aafb-full-5.4-build
           path: |
             susfs-source-diff/
             susfs-source-manifest.txt
