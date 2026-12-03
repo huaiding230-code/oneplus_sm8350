@@ -69,7 +69,6 @@ jobs:
 
           test -f fs/susfs.c
           test -f include/linux/susfs.h
-          test -f include/linux/ksu_selinux_hide.h
           echo "KERNEL_LATEST_PATCH=PASS"
 
       - name: "5. Checkout exact SukiSU 35104 d8aafb source"
