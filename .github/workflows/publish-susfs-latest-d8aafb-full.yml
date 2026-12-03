@@ -3,7 +3,7 @@ name: publish-susfs-latest-d8aafb-full.yml
 on:
   workflow_run:
     workflows:
-      - SUSFS latest upstream on d8aafb full-patch build
+      - test-susfs-v240-5.10-copy.yml
     types:
       - completed
     branches:
