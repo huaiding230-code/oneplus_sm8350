@@ -6,8 +6,8 @@ on:
     branches:
       - lineage-24.0
     paths:
-      - 'lemonadep.kernel-new.patch'
-      - 'lemonadep.sukisu-new.patch'
+      - 'lemonadep.kernel-latest-kpm.patch'
+      - 'lemonadep.sukisu-latest-kpm.patch'
       - '.github/workflows/lemonadep.builtin.latest-kpm.yml'
       - '.github/workflows/preflight-builtin-latest-kpm.yml'
 
@@ -43,7 +43,7 @@ jobs:
       - name: Check and apply kernel patch
         run: |
           set -euo pipefail
-          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
+          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel-latest-kpm.patch"
           cd "$GITHUB_WORKSPACE/kernel_source"
 
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
-          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
           git init -q "$KSU"
