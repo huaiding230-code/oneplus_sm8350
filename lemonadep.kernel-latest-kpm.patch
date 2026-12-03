@@ -1,5 +1,31 @@
-# 内核补丁（SukiSU / SUSFS 集成）
-# 本补丁用于将 SukiSU 与 SUSFS 所需的内核改动接入 OnePlus 9 Pro（lemonadep）的 Linux 5.4 内核；KPM 编译条件由配套的 SukiSU 补丁控制，当前配置下不会编译 KPM。
+# 已同步 SUSFS 上游 gki-android12-5.10 提交 6dff25f2b2508f91df309e537771d612dccd201a（2026-11-14）；Linux 5.4 移植版直接使用上游 UID/允许列表位图，不使用旧式 TIF 回退机制。
+# 一加 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4
+# 完整内核集成与已审查唤醒修复补丁 v9
+# 本文件取代此前分开的内核集成补丁和修复补丁。请仅在干净的 lineage-24.0 内核源码树上应用一次。
+# 请勿再叠加 lemonadep-lineage24-android17-kernel-final.patch，或任何 lineage24-android17-kernel-review-fixes*.patch / major-fixes-v1.patch。
+#
+# 本补丁包含原始 SukiSU builtin-new + SUSFS 内核集成，以及目前已确认的内核修复：
+# Bootconfig/initrd 边界检查与序列化；FSNotify fdinfo 回调 ABI 适配；SUSFS mount 引用计数与错误处理、readdir 过滤；
+# SUS_MAP 对 pagemap/map_files/远程内存的过滤；Open Redirect 声明、代际检查、VFS readlink/open 路径接入及 SRCU 规则生命周期管理；
+# SELinux 5.4 fake-policy 的 SID 表/映射在策略重新加载期间的生命周期管理；proc bootconfig 的 NULL 安全序列化。
+# 额外的非 SUSFS 驱动改动：
+# 保留现有 QRTR、modem 和 Sensor 唤醒策略。
+# GLINK 细化：RX_DONE/RX_DONE_W_REUSE 以及 PMIC_LOGS_ADSP_APPS 数据帧本身不会单独唤醒 AP。
+#
+# 验证说明：本补丁由提供的未修改内核源码子集生成：先应用原始集成补丁和当前修复集合，再生成单个净差异补丁。
+# 由于未提供 drivers/ 目录源码，目前无法完成完整源码树的应用、编译和设备测试；drivers/Makefile 的原始补丁片段保持基础集成补丁中的原样。
+#
+# SUSFS 5.4 审查修复于 2026-11-21 合并：lookup_open 的 fake-qstr 重试、按 UID 区分的 dcache/readdir、避免每次 getdents 都查询 /data，以及 O_TMPFILE/O_PATH 重定向处理。
+#
+# Open Redirect 的 Linux 5.4 path_openat 等效实现：在 vfs_open 之前，于 do_last 中重定向已解析路径；移除 do_sys_open 预检查和全局 enabled 锁存状态；重新计算实时 UID 方案掩码。
+#
+# Open Redirect 规则表与上游保持一致：移除上游不存在的绝对路径限制和 inode-generation 扩展；保留有界 NUL 校验以及 Linux 5.4 readlink 的字节数语义。
+#
+# Open Redirect 对齐 Linux 5.4：移除非上游的绝对路径/generation 扩展；保留有界字符串检查和 5.4 readlink 字节数约定。
+#
+# Open Redirect 一致性清理：采用上游的 inode 标记优先快速检查，以及重复项/反向条目的替换逻辑；移除自定义 UID 方案掩码/冲突策略；保留 Linux 5.4 filename 和 readlink API 语义。
+#
+# Linux 5.4 atomic_open 适配：UID 方案掩码仅用于在 inode 解析前绕过前置 atomic_open；do_last 和特殊路径仍采用 inode 标记优先流程，并执行上游逐规则 UID 检查。
 
 diff --git a/drivers/Makefile b/drivers/Makefile
 index aaef17c..daaf7f1 100644

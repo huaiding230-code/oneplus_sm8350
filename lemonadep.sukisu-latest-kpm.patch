@@ -1,5 +1,11 @@
-# SukiSU 补丁（KPM 兼容处理）
-# 本补丁用于适配当前锁定的 SukiSU 源码。KPM 仅在 Linux 5.10 及以上且 CONFIG_KPM 启用时编译；本项目使用 Linux 5.4 并关闭 CONFIG_KPM，因此不会编入 KPM 实现代码。
+# 一加 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4
+# SukiSU builtin-new 配套适配补丁（KPM 编译限制版）
+# 本文件用于将适配改动应用到工作流固定拉取的 SukiSU 源码提交 ff3502b14d701d4151d8d77caa8360ceca1a1967。
+# 本补丁与 lemonadep.kernel-latest-kpm.patch 配套使用；本文件修改的是 SukiSU 源码，不是内核源码树。
+#
+# KPM 编译限制：只有当内核版本为 Linux 5.10 或更高，并且 CONFIG_KPM 已启用时，才会定义 KSU_CAN_USE_KPM。
+# 当前目标内核为 Linux 5.4，工作流同时将 CONFIG_KPM 关闭，因此 KPM 头文件、实现代码和扩展处理器都不会进入内核编译。
+# 配套内核补丁负责内核侧的 SukiSU + SUSFS 集成；本补丁负责 SukiSU 源码侧的兼容适配及 KPM 编译入口限制。
 
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 6c673a8..30af204 100644
