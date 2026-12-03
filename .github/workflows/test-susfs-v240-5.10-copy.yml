@@ -269,8 +269,15 @@ jobs:
           mkdir -p "${GITHUB_WORKSPACE}/updated-patches"
           git -C "$KERNEL" diff --binary --full-index HEAD \
             > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
-          git -C "$KERNEL/KernelSU" add -N -A
-          git -C "$KERNEL/KernelSU" diff --binary --full-index HEAD \
+          git -C "$KERNEL/KernelSU" diff --binary --full-index HEAD -- \
+            kernel/extension/dynamic_sig_fallback.c \
+            kernel/feature/sucompat.c \
+            kernel/kernel_compat.h \
+            kernel/manager/pkg_observer.c \
+            kernel/policy/app_profile.c \
+            kernel/selinux/selinux.c \
+            kernel/selinux/sepolicy.c \
+            kernel/supercall/supercall.c \
             > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
           test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
           test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
