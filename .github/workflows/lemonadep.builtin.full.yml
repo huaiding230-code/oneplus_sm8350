@@ -90,13 +90,6 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_CUBIC=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_CUBIC=y
-          CONFIG_NET_SCH_FQ=y
-          CONFIG_NET_SCH_DEFAULT=y
-          CONFIG_DEFAULT_PFIFO_FAST=y
           EOF
 
           MAKE_ARGS=(
