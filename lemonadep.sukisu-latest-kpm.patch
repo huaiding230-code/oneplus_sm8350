@@ -1,8 +1,8 @@
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
-index 6c673a8b6117a6a56d66fc84032ce3ae3ba44eef..3a663847f212260334fd604bfb6fd666fd6bc229 100644
+index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
 +++ b/kernel/extension/dynamic_sig_fallback.c
-@@ -73,7 +73,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+@@ -83,7 +83,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
      struct fb_dir_ctx *c = container_of(ctx, struct fb_dir_ctx, ctx);
      char dirpath[DATA_PATH_LEN];
  
@@ -12,7 +12,7 @@ index 6c673a8b6117a6a56d66fc84032ce3ae3ba44eef..3a663847f212260334fd604bfb6fd666
          return FILLDIR_ACTOR_CONTINUE; // Skip "." and ".."
  
      if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) && !strncmp(name + namelen - 4, ".tmp", 4)) {
-@@ -86,13 +87,13 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+@@ -96,13 +97,13 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
          return FILLDIR_ACTOR_CONTINUE;
      }
  
@@ -200,35 +200,20 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..5ec786b3db62725788df310d88643d1f
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 679fe9d3e0e9682961aa04c17772843040f0ca49..534056654b9d693d5eb69f2e83ad16a6ebb9464a 100644
+index 679fe9d3e0e9682961aa04c17772843040f0ca49..77666523e200b002517dfb891628441c9d28a479 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -57,10 +57,6 @@ static noinline void ksu_rename_observer_slow(struct dentry *old_dentry, struct
- 	// Renew the priority uid bitmap filter after packages.list changed
- 	susfs_parse_priority_app_strings();
- #endif
--#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)
--	// Renew the sus path uid bitmap filter after packages.list changed
--	susfs_parse_sus_path_app_strings();
--#endif // CONFIG_KSU_SUSFS_SUS_PATH && CMD_SUSFS_SET_SUS_PATH_UID_FILTER
- 	return;
- }
- 
-@@ -110,10 +106,10 @@ static inline void ksu_rename_observer(struct dentry *old_dentry, struct dentry
+@@ -110,6 +110,10 @@ static inline void ksu_rename_observer(struct dentry *old_dentry, struct dentry
  
  	pr_info("renameat: %s -> %s, /data/system d_inode: 0x%lx \n", old_dentry->d_iname, new_dentry->d_iname, system_dir_inode_ptr);
  	track_throne(false);
--#if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
--	// Renew the sus path uid bitmap filter after packages.list changed
--	susfs_parse_sus_path_app_strings();
--#endif // CONFIG_KSU_SUSFS_SUS_PATH
 +#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 +	/* Refresh the priority UID bitmap after packages.list changes. */
 +	susfs_parse_priority_app_strings();
 +#endif
- 	return;
- 
- slow_path:
+ #if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
+ 	// Renew the sus path uid bitmap filter after packages.list changed
+ 	susfs_parse_sus_path_app_strings();
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e102d1ee6a 100644
 --- a/kernel/policy/app_profile.c
@@ -285,7 +270,7 @@ index d171463335ae1823a93588fd05d14ce0f1969899..e401e6060c0ec8e08523de5ac007ad27
  
  		if (invert) {
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..a50d22a676cf301e1c9b2838eb48e8fc8757f05c 100644
+index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..0cc469520efd9a0c64ccfa68ac8b598853df0855 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
 @@ -7,7 +7,7 @@ struct ksu_driver_context {
@@ -306,23 +291,14 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..a50d22a676cf301e1c9b2838eb48e8fc
  	return fd;
  }
  
-@@ -99,9 +99,6 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
- 		case CMD_SUSFS_ADD_SUS_PATH_LOOP:
- 			susfs_add_sus_path_loop(arg);
- 			return 0;
--		case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:
--			susfs_set_sus_path_uid_filter(arg);
--			return 0;
- #endif // CONFIG_KSU_SUSFS_SUS_PATH
- #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
- 		case CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS:
-@@ -179,9 +176,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+@@ -179,9 +179,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
  	void __user *arg4 = (void __user *)*arg;
  
  	if (magic2 == KSU_INSTALL_MAGIC2) {
 -		int fd = ksu_install_fd();
 +		int fd;
-+
+ 
+-		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
 +		/* ksud starts as root; later requests must come from a manager UID. */
 +		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
 +			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
@@ -330,8 +306,7 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..a50d22a676cf301e1c9b2838eb48e8fc
 +			return -EPERM;
 +		}
 +		fd = ksu_install_fd();
- 
--		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
++
 +		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
  		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
  			pr_err("install ksu fd reply err\n");
