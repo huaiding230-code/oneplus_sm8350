@@ -124,6 +124,16 @@ jobs:
             exit 1
           fi
 
+          # 这两个文件属于 8447 原版 SELinux Hide 实现，补丁适配不得删除
+          test -f kernel/feature/selinux_hide.c
+          test -f kernel/selinux/rules.c
+
+          if grep -Eq '^diff --git a/kernel/(feature/selinux_hide\.c|selinux/rules\.c) ' "$PATCH"; then
+            echo "SukiSU 补丁不应改写 8447 原版 SELinux Hide 文件"
+            exit 1
+          fi
+
+          echo "SELINUX_HIDE_ORIGINAL_8447=PASS"
           echo "SUKISU_NEW_PATCH=PASS"
 
       # 7. 按 full 工作流相同方式接入 Kbuild
