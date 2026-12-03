@@ -354,6 +354,7 @@ jobs:
           path: |
             susfs-source-diff/
             susfs-source-manifest.txt
+            updated-patches/
             kernel-build.log
             out/arch/arm64/boot/Image
             out/.config
