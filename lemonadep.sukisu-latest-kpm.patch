@@ -199,28 +199,6 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..5ec786b3db62725788df310d88643d1f
  	constexpr char sh[16] = SH_PATH;
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
-diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
-index cfb9263b0b1baf046a03a20206003ebc0fba3793..ea7522581b581518fb3eb84fcfb1580c70c83627 100644
---- a/kernel/kernel_compat.h
-+++ b/kernel/kernel_compat.h
-@@ -365,13 +365,11 @@ struct ksu_static_key_true_false { struct static_key key; };
- #endif
- 
- /*
-- * KPM (extension/kpm) relies on kernel interfaces that are supported from
-- * 3.10 onwards.  Compile its call sites out below that, regardless of
-- * CONFIG_KPM, so older trees never pull in its headers, code or runtime
-- * hooks.  CPU spoof is not gated: cpu_spoof.c selects the kernel ABI it needs
-- * per version and works back to 3.4.
-+ * KPM requires Linux 5.10+ and CONFIG_KPM. Otherwise its headers, code
-+ * and extension handler stay out of the unity build. CPU spoof remains
-+ * available on older kernels.
-  */
--#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)
- #define KSU_CAN_USE_KPM
- #endif
- 
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 679fe9d3e0e9682961aa04c17772843040f0ca49..534056654b9d693d5eb69f2e83ad16a6ebb9464a 100644
 --- a/kernel/manager/pkg_observer.c
