@@ -1,0 +1,41 @@
+# 可选补丁：SukiSU Seccomp 精确白名单
+# 目标：OnePlus 9 Pro / Linux 5.4 内核源码
+# 用途：配合 lemonadep.sukisu-new.patch 中的 ksu_seccomp_allow_reboot()
+# 仅放行 KSU/SUSFS 指定的 reboot FD 握手；不主动启用或强制 Seccomp 过滤模式。
+# 当前主工作流不应用此补丁，需手动选择是否恢复。
+
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..22764e160522694392ab0b01f57b77325ea53fd4 100644
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -29,6 +29,10 @@
+ #include <linux/syscalls.h>
+ #include <linux/sysctl.h>
+
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++extern bool ksu_seccomp_allow_reboot(const struct seccomp_data *sd);
++#endif
++
+ /* Not exposed in headers: strictly internal use only. */
+ #define SECCOMP_MODE_DEAD	(SECCOMP_MODE_FILTER + 1)
+
+@@ -1244,6 +1248,19 @@ int __secure_computing(const struct seccomp_data *sd)
+ 		__secure_computing_strict(this_syscall);  /* may call do_exit */
+ 		return 0;
+ 	case SECCOMP_MODE_FILTER:
++	#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++		{
++			struct seccomp_data ksu_sd;
++
++			/* The architecture may call secure_computing() with NULL. */
++			if (!sd) {
++				populate_seccomp_data(&ksu_sd);
++				sd = &ksu_sd;
++			}
++			if (ksu_seccomp_allow_reboot(sd))
++				return 0;
++		}
++	#endif
+ 		return __seccomp_filter(this_syscall, sd, false);
+ 	/* Surviving SECCOMP_RET_KILL_* must be proactively impossible. */
+ 	case SECCOMP_MODE_DEAD:
