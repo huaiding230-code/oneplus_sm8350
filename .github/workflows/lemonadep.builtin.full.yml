@@ -51,9 +51,7 @@ jobs:
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
-          git -C "$KSU" fetch --depth=1 \
-            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
-            d8aafb76eeef070dad2dc39161ddf922545fce90
+          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git d8aafb76eeef070dad2dc39161ddf922545fce90
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
           cd "$KSU"
@@ -114,18 +112,13 @@ jobs:
           )
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
-
-          # 此 SukiSU 版本的 KPM 配置默认开启，必须在 olddefconfig 前显式关闭。
           scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
-
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
 
           test -s "$IMAGE"
-
-
       # 8. 打包普通内核 Image（不执行额外注入）
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
