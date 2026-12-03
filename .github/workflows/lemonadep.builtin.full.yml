@@ -135,12 +135,12 @@ jobs:
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
           sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip" * -x README.md '*placeholder'
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip" * -x README.md '*placeholder'
 
       # 9. 上传构建产物
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
           name: SukiSU-35104-d8aafb-SUSFS-Kernel-no-KPM-Image
-          path: SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip
+          path: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip
           archive: false
