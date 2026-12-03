@@ -1,0 +1,189 @@
+name: SUSFS v2.4.0 upstream 5.10 source on 5.4 test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - review/susfs-v240-5.10-copy-test
+    paths:
+      - '.github/workflows/test-susfs-v240-5.10-copy.yml'
+      - 'lemonadep.kernel-latest-kpm.patch'
+      - 'lemonadep.sukisu-latest-kpm.patch'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: susfs-v240-upstream-copy-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout patch repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Checkout Linux 5.4 kernel
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Setup Google Clang
+        run: |
+          mkdir -p toolchain/clang
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Apply current kernel and SukiSU patches
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
+
+          KSU="$PWD/KernelSU"
+          git init "$KSU"
+          git -C "$KSU" fetch --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            ff3502b14d701d4151d8d77caa8360ceca1a1967
+          git -C "$KSU" checkout --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
+          cd "$KSU"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-latest-kpm.patch"
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+      - name: Fetch and copy official SUSFS v2.4.0 5.10 source
+        run: |
+          set -euo pipefail
+          SUSFS_COMMIT=5436438b5cc77f146e04f71070da153dabe17a9d
+          SUSFS_DIR="${GITHUB_WORKSPACE}/susfs_upstream"
+          KERNEL="${GITHUB_WORKSPACE}/kernel_source"
+          mkdir -p "$SUSFS_DIR"
+          git -C "$SUSFS_DIR" init -q
+          git -C "$SUSFS_DIR" remote add origin https://gitlab.com/simonpunk/susfs4ksu.git
+          git -C "$SUSFS_DIR" fetch --depth=1 origin "$SUSFS_COMMIT"
+          git -C "$SUSFS_DIR" checkout --detach FETCH_HEAD
+          test "$(git -C "$SUSFS_DIR" rev-parse HEAD)" = "$SUSFS_COMMIT"
+
+          UPSTREAM_FS="$SUSFS_DIR/kernel_patches/fs/susfs.c"
+          UPSTREAM_INC="$SUSFS_DIR/kernel_patches/include/linux"
+          test -s "$UPSTREAM_FS"
+          test -s "$UPSTREAM_INC/susfs.h"
+
+          mkdir -p "${GITHUB_WORKSPACE}/susfs-source-diff/current"
+          cp "$KERNEL/fs/susfs.c" "${GITHUB_WORKSPACE}/susfs-source-diff/current/susfs.c"
+          cp "$KERNEL/include/linux"/susfs*.h "${GITHUB_WORKSPACE}/susfs-source-diff/current/"
+
+          rm -f "$KERNEL/include/linux"/susfs*.h
+          cp "$UPSTREAM_FS" "$KERNEL/fs/susfs.c"
+          mapfile -t UPSTREAM_HEADERS < <(find "$UPSTREAM_INC" -maxdepth 1 -type f -name 'susfs*.h' | sort)
+          test "${#UPSTREAM_HEADERS[@]}" -gt 0
+          cp "${UPSTREAM_HEADERS[@]}" "$KERNEL/include/linux/"
+
+          {
+            echo "SUSFS official repository: https://gitlab.com/simonpunk/susfs4ksu"
+            echo "SUSFS pinned commit: $SUSFS_COMMIT"
+            echo "SUSFS version line:"
+            grep -n 'SUSFS_VERSION' "$KERNEL/include/linux/susfs.h" || true
+            echo "Copied upstream headers:"
+            printf '%s\n' "${UPSTREAM_HEADERS[@]}"
+            echo "SHA256:"
+            sha256sum "$KERNEL/fs/susfs.c" "$KERNEL/include/linux"/susfs*.h
+          } | tee "${GITHUB_WORKSPACE}/susfs-source-manifest.txt"
+
+          diff -u "${GITHUB_WORKSPACE}/susfs-source-diff/current/susfs.c" "$KERNEL/fs/susfs.c" \
+            > "${GITHUB_WORKSPACE}/susfs-source-diff/susfs.c.diff" || true
+          for upstream_header in "${UPSTREAM_HEADERS[@]}"; do
+            header_name="$(basename "$upstream_header")"
+            if [ -f "${GITHUB_WORKSPACE}/susfs-source-diff/current/$header_name" ]; then
+              diff -u "${GITHUB_WORKSPACE}/susfs-source-diff/current/$header_name" \
+                "$KERNEL/include/linux/$header_name" \
+                > "${GITHUB_WORKSPACE}/susfs-source-diff/$header_name.diff" || true
+            else
+              echo "No previous patched header: $header_name" \
+                > "${GITHUB_WORKSPACE}/susfs-source-diff/$header_name.diff"
+            fi
+          done
+
+      - name: Configure and build Linux 5.4
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          OUT="${GITHUB_WORKSPACE}/out"
+          DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
+          IMAGE="$OUT/arch/arm64/boot/Image"
+
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_RPS=y
+          CONFIG_BOOT_CONFIG=y
+          CONFIG_SECCOMP_FILTER=y
+          CONFIG_FANOTIFY=y
+          CONFIG_KSU=y
+          CONFIG_KSU_FEATURE_ADBROOT=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_INLINE_HOOK=y
+          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_SECURITY_YAMA=y
+          CONFIG_NTFS_FS=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_CUBIC=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_CUBIC=y
+          CONFIG_NET_SCH_FQ=y
+          CONFIG_NET_SCH_DEFAULT=y
+          CONFIG_DEFAULT_PFIFO_FAST=y
+          EOF
+
+          MAKE_ARGS=(
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            CC=clang
+            KCFLAGS="-Wno-unused-function"
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            LOCALVERSION=-RONOVA
+            O="$OUT"
+          )
+
+          make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
+          scripts/config --file "$OUT/.config" --disable KPM
+          make "${MAKE_ARGS[@]}" olddefconfig
+          make "${MAKE_ARGS[@]}" -j1 prepare
+          make "${MAKE_ARGS[@]}" -j1 scripts
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" 2>&1 | tee "${GITHUB_WORKSPACE}/kernel-build.log"
+          test -s "$IMAGE"
+
+      - name: Upload source comparison and build result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SUSFS-v2.4.0-upstream-copy-5.4-test
+          path: |
+            susfs-source-diff/
+            susfs-source-manifest.txt
+            kernel-build.log
+            out/arch/arm64/boot/Image
+            out/.config
+          if-no-files-found: warn
+          archive: true
