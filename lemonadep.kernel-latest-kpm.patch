@@ -1,3 +1,6 @@
+# 内核补丁（SukiSU / SUSFS 集成）
+# 本补丁用于将 SukiSU 与 SUSFS 所需的内核改动接入 OnePlus 9 Pro（lemonadep）的 Linux 5.4 内核；KPM 编译条件由配套的 SukiSU 补丁控制，当前配置下不会编译 KPM。
+
 diff --git a/drivers/Makefile b/drivers/Makefile
 index aaef17c..daaf7f1 100644
 --- a/drivers/Makefile

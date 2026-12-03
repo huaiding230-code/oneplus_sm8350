@@ -1,3 +1,6 @@
+# SukiSU 补丁（KPM 兼容处理）
+# 本补丁用于适配当前锁定的 SukiSU 源码。KPM 仅在 Linux 5.10 及以上且 CONFIG_KPM 启用时编译；本项目使用 Linux 5.4 并关闭 CONFIG_KPM，因此不会编入 KPM 实现代码。
+
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 6c673a8..30af204 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
