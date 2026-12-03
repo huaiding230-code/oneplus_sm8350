@@ -36,6 +36,34 @@ jobs:
           github-token: \${{ secrets.GITHUB_TOKEN }}
           path: tested-patches
 
+      - name: Checkout clean Linux 5.4 source for zero-fuzz preflight
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Zero-fuzz preflight for full kernel and d8aafb SukiSU patches
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.kernel-new.patch"
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.kernel-new.patch"
+
+          KSU="$PWD/KernelSU"
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            d8aafb76eeef070dad2dc39161ddf922545fce90
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.sukisu-new.patch"
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.sukisu-new.patch"
+          echo "FULL_KERNEL_PATCH=PASS"
+          echo "D8AAFB_SUKISU_PATCH=PASS"
+
       - name: Publish tested full patch pair
         run: |
           set -euo pipefail
