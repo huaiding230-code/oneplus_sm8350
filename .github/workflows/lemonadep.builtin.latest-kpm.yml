@@ -1,4 +1,4 @@
-name: SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled)
+name: SukiSU ff3502 builtin + SUSFS (KPM disabled)
 
 on:
   workflow_dispatch:
@@ -45,17 +45,17 @@ jobs:
           cd kernel_source
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
-      # 6. 接入 SukiSU 35104 d8aafb
-      - name: "6. Integrate SukiSU 35104 d8aafb"
+      # 6. 接入 SukiSU ff3502
+      - name: "6. Integrate SukiSU ff3502"
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 \
             https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
-            d8aafb76eeef070dad2dc39161ddf922545fce90
+            ff3502b14d701d4151d8d77caa8360ceca1a1967
           git -C "$KSU" checkout --detach FETCH_HEAD
-          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
+          test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
@@ -115,7 +115,7 @@ jobs:
 
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
 
-          # 为确保当前 5.4 内核不启用 KPM，在 olddefconfig 前显式关闭。
+          # 此 SukiSU 版本的 KPM 配置默认开启，必须在 olddefconfig 前显式关闭。
           scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
 
@@ -133,14 +133,14 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU ff3502 builtin + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-d8aafb-no-KPM.zip" * -x README.md '*placeholder'
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-no-KPM.zip" * -x README.md '*placeholder'
 
       # 9. 上传构建产物
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-35104-d8aafb-SUSFS-Kernel-full-no-KPM-Image
-          path: SukiSU-SUSFS-Kernel-OP9P-d8aafb-no-KPM.zip
+          name: SukiSU-ff3502-SUSFS-Kernel-full-no-KPM-Image
+          path: SukiSU-SUSFS-Kernel-OP9P-no-KPM.zip
           archive: false
