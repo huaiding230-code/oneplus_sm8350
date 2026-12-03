@@ -137,12 +137,12 @@ jobs:
 
           # Linux 5.4 fsnotify API adapter: keep upstream handler logic.
           KSU="$KERNEL/KernelSU"
-          python3 - "$KERNEL/fs/susfs.c" "$KSU/kernel/manager/pkg_observer.c" "$KSU/kernel/supercall/supercall.c" <<'PY'
+          python3 - "$KERNEL/fs/susfs.c" "$KSU/kernel/manager/pkg_observer.c" "$KSU/kernel/supercall/supercall.c" "$KERNEL/fs/namei.c" "$KERNEL/security/selinux/avc.c" <<'PY'
           import pathlib
           import re
           import sys
 
-          susfs_c, pkg_observer, supercall = map(pathlib.Path, sys.argv[1:])
+          susfs_c, pkg_observer, supercall, namei_c, avc_c = map(pathlib.Path, sys.argv[1:])
           source = susfs_c.read_text()
 
           old_signature = re.compile(
@@ -201,6 +201,40 @@ jobs:
           if count != 1:
               raise SystemExit(f"expected one obsolete SUS_PATH UID-filter dispatch, found {count}")
           supercall.write_text(sc)
+
+          # The global UID-scheme atomic_open bypass was migration-only code;
+          # it is absent from upstream v2.4.0, so restore the 5.4 VFS branch.
+          namei = namei_c.read_text()
+          namei = namei.replace(
+              "extern bool susfs_open_redirect_should_bypass_atomic_open(void);\n",
+              "",
+          )
+          old_atomic = (
+              "#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n"
+              "\tif (dir_inode->i_op->atomic_open &&\n"
+              "\t    !(nd->dfd != -1 && susfs_open_redirect_should_bypass_atomic_open())) {\n"
+              "#else\n"
+              "\tif (dir_inode->i_op->atomic_open) {\n"
+              "#endif"
+          )
+          new_atomic = "\tif (dir_inode->i_op->atomic_open) {"
+          if namei.count(old_atomic) != 1:
+              raise SystemExit("expected exactly one migration-only atomic_open bypass")
+          namei = namei.replace(old_atomic, new_atomic)
+          namei_c.write_text(namei)
+
+          # SID caching is already refreshed by SukiSU after policy updates.
+          # The extra lazy initializer in fs/susfs.c was not upstream code.
+          avc = avc_c.read_text()
+          avc, count = re.subn(
+              r"(?m)^\s*extern void susfs_init_selinux_sids\(void\);\n", "", avc
+          )
+          if count != 1:
+              raise SystemExit(f"expected one migration-only SID initializer declaration, found {count}")
+          avc, count = re.subn(r"(?m)^\s*susfs_init_selinux_sids\(\);\n", "", avc)
+          if count != 1:
+              raise SystemExit(f"expected one migration-only SID initializer call, found {count}")
+          avc_c.write_text(avc)
           PY
 
           {
