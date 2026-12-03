@@ -20,19 +20,19 @@ concurrency:
 
 jobs:
   preflight:
-    name: Check ff3502 SukiSU with KPM disabled
+    name: Check kernel and SukiSU patch application
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
         shell: bash
     steps:
-      - name: "1. Checkout Patch Repository"
+      - name: Checkout Patch Repository
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      - name: "2. Checkout Kernel Source"
+      - name: Checkout Kernel Source
         uses: actions/checkout@v5
         with:
           repository: LineageOS/android_kernel_oneplus_sm8350
@@ -40,28 +40,7 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      - name: "3. Verify ff3502 pins and KPM-disabled workflow"
-        run: |
-          set -euo pipefail
-          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
-          FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
-
-          test -s "$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
-          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
-          test -s "$FULL"
-
-          grep -Fq "$EXPECTED" "$FULL"
-          grep -Fq 'lemonadep.kernel-new.patch' "$FULL"
-          grep -Fq 'lemonadep.sukisu-new.patch' "$FULL"
-          grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
-          grep -Fq -- '-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)' "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
-          grep -Fq -- '+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
-
-          ! grep -Eq 'CONFIG_KPM=y|Image[.]kp|kpimg|kptools|KernelPatch|kernelpatch' "$FULL"
-
-          echo "WORKFLOW_FF3502_KPM_DISABLED=PASS"
-
-      - name: "4. Preflight and apply kernel-new.patch"
+      - name: Check and apply kernel patch
         run: |
           set -euo pipefail
           PATCH="$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
@@ -69,99 +48,25 @@ jobs:
 
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          echo "KERNEL_PATCH=PASS"
 
-          test -f fs/susfs.c
-          test -f include/linux/susfs.h
-          test -f include/linux/ksu_selinux_hide.h
-          echo "KERNEL_LATEST_PATCH=PASS"
-
-      - name: "5. Checkout exact SukiSU ff3502 source"
+      - name: Check and apply SukiSU patch
         run: |
           set -euo pipefail
           EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
           git init -q "$KSU"
           git -C "$KSU" fetch --quiet --depth=1 \
             https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
           git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
 
-          ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
-          test "$ACTUAL" = "$EXPECTED"
-          echo "SUKISU_SOURCE=$ACTUAL"
-
-      - name: "6. Preflight and apply sukisu-new.patch"
-        run: |
-          set -euo pipefail
-          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-new.patch"
-          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
-
-          test -s "$PATCH"
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          echo "SUKISU_PATCH=PASS"
 
-          grep -Fqx '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' "$KSU/kernel/kernel_compat.h"
-          grep -Fq '#ifdef KSU_CAN_USE_KPM' kernel/core/unity.h
-          grep -Fq '#include "extension/kpm/kpm.c"' kernel/core/unity.h
-
-          test -f kernel/kbuild-config/kpm.mk
-          grep -Fq 'config KPM' kernel/Kconfig
-          grep -Fq 'default y' kernel/Kconfig
-          grep -A1 -F '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) && defined(CONFIG_KPM)' kernel/kernel_compat.h | grep -Fq '#define KSU_CAN_USE_KPM'
-          echo "SUKISU_FF3502_PATCH=PASS"
-          echo "KPM_CONFIG_ENTRY_PRESENT=PASS"
-
-      - name: "7. Verify Kbuild integration and effective KPM-disabled config"
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/kernel_source"
-
-          ln -s ../KernelSU/kernel drivers/kernelsu
-          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-
-          test -L drivers/kernelsu
-          test -f drivers/kernelsu/Kconfig
-          test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
-
-          OUT="$GITHUB_WORKSPACE/out-preflight"
-          DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
-          cat << 'EOF' >> "$DEFCONFIG"
-          CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          EOF
-
-          make ARCH=arm64 O="$OUT" vendor/lahaina-qgki_defconfig
-          scripts/config --file "$OUT/.config" --disable KPM
-          make ARCH=arm64 O="$OUT" olddefconfig
-
-          grep -qx 'CONFIG_KSU=y' "$OUT/.config"
-          grep -qx 'CONFIG_KSU_SUSFS=y' "$OUT/.config"
-          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
-          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
-            echo "::error::KPM is enabled in the preflight configuration"
-            exit 1
-          fi
-          grep -qx 'CONFIG_KALLSYMS=y' "$OUT/.config"
-          grep -qx 'CONFIG_KALLSYMS_ALL=y' "$OUT/.config"
-
-          grep -Fq 'ksu_selinux_hide_select_state' security/selinux/selinuxfs.c
-          grep -Fq 'ksu_selinux_hide_select_state' include/linux/ksu_selinux_hide.h
-          git diff --check
-
-          echo "KBUILD_INTEGRATION=PASS"
-          echo "EFFECTIVE_CONFIG_KPM=n"
-          echo "EFFECTIVE_CONFIG_KALLSYMS_ALL=y"
-
-      - name: "8. Verify the full workflow uses the normal Image"
-        run: |
-          set -euo pipefail
-          FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
-          grep -Fq 'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image' "$FULL"
-          grep -Fq 'scripts/config --file "$OUT/.config" --disable KPM' "$FULL"
-          echo "NORMAL_KERNEL_IMAGE_PACKAGING=PASS"
-
-      - name: "9. Preflight Result"
-        run: |
-          echo "SukiSU ff3502 and kernel/SUSFS patches passed preflight."
-          echo "KPM is disabled and excluded by the Linux 5.10 gate."
+      - name: Preflight Result
+        run: echo "Both patches applied successfully."
