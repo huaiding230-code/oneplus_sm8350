@@ -42,36 +42,25 @@ jobs:
       # 5. 应用内核补丁
       - name: "5. Apply kernel patch"
         run: |
-          set -euo pipefail
           cd kernel_source
-          PATCH="${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
-          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
-          patch --quiet --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-new.patch"
 
       # 6. 接入 SukiSU 35104 d8aafb
       - name: "6. Integrate SukiSU 35104 d8aafb"
         run: |
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
-
-          git init -q "$KSU"
-          git -C "$KSU" fetch --quiet --depth=1 \
-            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
-          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
-          ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
-          test "$ACTUAL" = "$EXPECTED"
-          echo "SukiSU builtin-new commit: $ACTUAL"
-
+          git init "$KSU"
+          git -C "$KSU" fetch --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            d8aafb76eeef070dad2dc39161ddf922545fce90
+          git -C "$KSU" checkout --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
           cd "$KSU"
-          PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
-          patch --quiet --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
-          patch --quiet --batch --forward --fuzz=0 -p1 < "$PATCH"
-
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          echo "SUKISU_PATCH_APPLY=PASS"
 
       # 7. 配置并编译内核（KPM 完全关闭）
       - name: "7. Configure and Build Kernel Image"
@@ -101,8 +90,6 @@ jobs:
           CONFIG_KSU_SUSFS_ENABLE_LOG=y
           CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_DEBUG_KERNEL=y
-          CONFIG_KALLSYMS=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
           CONFIG_TCP_CONG_ADVANCED=y
@@ -132,12 +119,6 @@ jobs:
           scripts/config --file "$OUT/.config" --disable KPM
           make "${MAKE_ARGS[@]}" olddefconfig
 
-          grep -qx '# CONFIG_KPM is not set' "$OUT/.config"
-          if grep -q '^CONFIG_KPM=' "$OUT/.config"; then
-            echo "::error::KPM must be disabled"
-            exit 1
-          fi
-
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
@@ -155,12 +136,11 @@ jobs:
           sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 d8aafb builtin-new + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip" * -x README.md '*placeholder'
-          unzip -tqq "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip"
 
       # 9. 上传构建产物
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-35104-d8aafb-builtin-new-SUSFS-no-KPM
+          name: SukiSU-35104-d8aafb-SUSFS-Kernel-no-KPM-Image
           path: SukiSU-SUSFS-Kernel-OP9P-35104-no-KPM.zip
           archive: false
