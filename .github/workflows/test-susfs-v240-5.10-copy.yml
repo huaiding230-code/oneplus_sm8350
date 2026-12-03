@@ -135,6 +135,74 @@ jobs:
           p.write_text("\n".join(lines) + "\n")
           PY
 
+          # Linux 5.4 fsnotify API adapter: keep upstream handler logic.
+          KSU="$KERNEL/KernelSU"
+          python3 - "$KERNEL/fs/susfs.c" "$KSU/kernel/manager/pkg_observer.c" "$KSU/kernel/supercall/supercall.c" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          susfs_c, pkg_observer, supercall = map(pathlib.Path, sys.argv[1:])
+          source = susfs_c.read_text()
+
+          old_signature = re.compile(
+              r"static int susfs_handle_sdcard_inode_event\(struct fsnotify_mark \*mark, u32 mask,\s*"
+              r"struct inode \*inode, struct inode \*dir,\s*"
+              r"const struct qstr \*file_name, u32 cookie\)"
+          )
+          new_signature = (
+              "static int susfs_handle_sdcard_inode_event(struct fsnotify_group *group,\n"
+              "\t\tstruct inode *inode, u32 mask, const void *data, int data_type,\n"
+              "\t\tconst struct qstr *file_name, u32 cookie,\n"
+              "\t\tstruct fsnotify_iter_info *iter_info)"
+          )
+          source, count = old_signature.subn(new_signature, source)
+          if count != 1:
+              raise SystemExit(f"expected one upstream fsnotify inode handler, found {count}")
+
+          old_ops = re.compile(
+              r"static const struct fsnotify_ops fsnotify_ops = \{\s*"
+              r"\.handle_inode_event = susfs_handle_sdcard_inode_event,\s*"
+              r"\};"
+          )
+          new_ops = (
+              "static void susfs_free_mark(struct fsnotify_mark *mark)\n"
+              "{\n\tkfree(mark);\n}\n\n"
+              "static const struct fsnotify_ops fsnotify_ops = {\n"
+              "\t.free_mark = susfs_free_mark,\n"
+              "\t.handle_event = susfs_handle_sdcard_inode_event,\n"
+              "};"
+          )
+          source, count = old_ops.subn(new_ops, source)
+          if count != 1:
+              raise SystemExit(f"expected one upstream fsnotify ops table, found {count}")
+          susfs_c.write_text(source)
+
+          # SUSFS v2.4.0 removed the old SUS_PATH UID-filter command and worker.
+          obsolete_block = re.compile(
+              r"(?m)^[ \t]*#if[^\n]*CONFIG_KSU_SUSFS_SUS_PATH[^\n]*\n"
+              r"(?:(?!^[ \t]*#(?:if|endif)\b)[^\n]*\n)*?"
+              r"^[ \t]*susfs_parse_sus_path_app_strings\(\);\n"
+              r"^[ \t]*#endif[^\n]*\n"
+          )
+          pkg = pkg_observer.read_text()
+          pkg, count = obsolete_block.subn("", pkg)
+          if count != 2:
+              raise SystemExit(f"expected two obsolete SUS_PATH UID-filter observer blocks, found {count}")
+          pkg_observer.write_text(pkg)
+
+          call = re.compile(
+              r"(?m)^[ \t]*case CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n"
+              r"^[ \t]*susfs_set_sus_path_uid_filter\(arg\);\n"
+              r"^[ \t]*return 0;\n"
+          )
+          sc = supercall.read_text()
+          sc, count = call.subn("", sc)
+          if count != 1:
+              raise SystemExit(f"expected one obsolete SUS_PATH UID-filter dispatch, found {count}")
+          supercall.write_text(sc)
+          PY
+
           {
             echo "SUSFS official repository: https://gitlab.com/simonpunk/susfs4ksu"
             echo "SUSFS pinned commit: $SUSFS_COMMIT"
