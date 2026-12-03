@@ -1,4 +1,4 @@
-name: Publish latest SUSFS d8aafb patches now
+name: publish-susfs-latest-d8aafb-now.yml
 
 on:
   push:

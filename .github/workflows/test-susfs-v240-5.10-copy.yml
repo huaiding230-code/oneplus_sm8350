@@ -1,4 +1,4 @@
-name: SUSFS latest upstream on d8aafb full-patch build
+name: test-susfs-v240-5.10-copy.yml
 
 on:
   workflow_dispatch:

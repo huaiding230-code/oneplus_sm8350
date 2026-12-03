@@ -1,4 +1,4 @@
-name: SUSFS latest upstream on d8aafb latest-kpm-patch build
+name: test-susfs-latest-d8aafb-kpm.yml
 
 on:
   workflow_dispatch:

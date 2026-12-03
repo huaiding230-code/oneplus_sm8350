@@ -1,4 +1,4 @@
-name: SukiSU 35104 d8aafb builtin + SUSFS Preflight
+name: preflight-builtin-full-8447.yml
 
 on:
   workflow_dispatch:

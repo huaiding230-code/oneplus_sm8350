@@ -1,4 +1,4 @@
-name: SukiSU ff3502 builtin + SUSFS (KPM disabled)
+name: lemonadep.builtin.latest-kpm.yml
 
 on:
   workflow_dispatch:
