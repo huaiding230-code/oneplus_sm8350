@@ -1,4 +1,4 @@
-name: SukiSU ff3502 builtin + KPM-disabled Preflight
+name: SukiSU 35104 d8aafb builtin + KPM-disabled Preflight
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-latest-kpm-preflight-${{ github.ref }}
+  group: builtin-d8aafb-latest-kpm-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,10 +50,14 @@ jobs:
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
           echo "KERNEL_PATCH=PASS"
 
-      - name: Check and apply SukiSU patch
+      - name: Check and apply SukiSU d8aafb patch
         run: |
           set -euo pipefail
-          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          WORKFLOW="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.latest-kpm.yml"
+          test -s "$WORKFLOW"
+          grep -Fq "$EXPECTED" "$WORKFLOW"
+          grep -Fq 'lemonadep.sukisu-latest-kpm.patch' "$WORKFLOW"
           PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu-latest-kpm.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
@@ -69,4 +73,4 @@ jobs:
           echo "SUKISU_PATCH=PASS"
 
       - name: Preflight Result
-        run: echo "Both patches applied successfully."
+        run: echo "Kernel patch and SukiSU d8aafb patch both passed zero-fuzz preflight."
