@@ -52,17 +52,19 @@ jobs:
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
 
-          # 确认 d8aafb 的 Linux 5.4 SELinux 旧内核路径包含 SID 初始化修复。
+          # 确认 d8aafb 的 SID 缓存刷新调用链，不要求在 out_flush 里直接调用 helper。
           python3 - "$KSU/kernel/selinux/rules.c" <<'PY'
           import pathlib
           import re
           import sys
-          p = pathlib.Path(sys.argv[1])
-          source = p.read_text()
-          match = re.search(r"(?ms)^out_flush:\\s*(.*?)(?=^#endif)", source)
-          if not match or "susfs_set_batch_sid();" not in match.group(1):
-              raise SystemExit("d8aafb rules.c 缺少 out_flush 中的 susfs_set_batch_sid()；停止生成补丁，不能假定 SID 已初始化")
-          print("SID_INIT_CHECK=PASS (d8aafb rules.c out_flush)")
+          source = pathlib.Path(sys.argv[1]).read_text()
+          helper = re.search(r"(?s)static\s+void\s+reset_avc_cache\s*\([^)]*\)\s*\{(.*?)\n\}", source)
+          if not helper or "susfs_set_batch_sid();" not in helper.group(1):
+              raise SystemExit("SID_INIT_CHECK_FAILED: reset_avc_cache() 未刷新 SUSFS SID 缓存")
+          flush = re.search(r"(?ms)^out_flush:\s*(.*?)(?=^#endif)", source)
+          if not flush or not re.search(r"reset_avc_cache\s*\(", flush.group(1)):
+              raise SystemExit("SID_INIT_CHECK_FAILED: 旧内核 out_flush 路径未调用 reset_avc_cache()")
+          print("SID_INIT_CHECK=PASS (out_flush -> reset_avc_cache -> susfs_set_batch_sid)")
           PY
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
