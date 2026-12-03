@@ -1,4 +1,4 @@
-name: preflight-builtin-full.yml
+name: preflight-builtin.yml
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
     paths:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
-      - '.github/workflows/preflight-builtin-full.yml'
+      - '.github/workflows/preflight-builtin.yml'
       - '.github/workflows/lemonadep.builtin.yml'
 
 permissions:
