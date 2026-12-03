@@ -127,6 +127,6 @@ jobs:
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-35104-d8aafb-SUSFS-Kernel-no-KPM-Image
+          name: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb-Image
           path: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip
           archive: false
