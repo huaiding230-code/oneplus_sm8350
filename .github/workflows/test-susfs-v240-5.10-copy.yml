@@ -2,6 +2,11 @@ name: SUSFS latest upstream upstream 5.10 source on 5.4 test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - review/susfs-v240-5.10-copy-test
+    paths:
+      - '.github/workflows/test-susfs-v240-5.10-copy.yml'
 
 permissions:
   contents: write
