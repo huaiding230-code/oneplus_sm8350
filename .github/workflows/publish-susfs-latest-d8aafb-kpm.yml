@@ -1,4 +1,4 @@
-name: Publish verified latest SUSFS d8aafb latest-kpm patches
+name: publish-susfs-latest-d8aafb-kpm.yml
 
 on:
   workflow_run:

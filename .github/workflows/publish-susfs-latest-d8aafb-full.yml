@@ -1,4 +1,4 @@
-name: Publish verified latest SUSFS d8aafb full patches
+name: publish-susfs-latest-d8aafb-full.yml
 
 on:
   workflow_run:

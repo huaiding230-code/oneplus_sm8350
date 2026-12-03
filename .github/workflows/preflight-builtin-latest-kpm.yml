@@ -1,4 +1,4 @@
-name: SukiSU 35104 d8aafb builtin + KPM-disabled Preflight
+name: preflight-builtin-latest-kpm.yml
 
 on:
   workflow_dispatch:
