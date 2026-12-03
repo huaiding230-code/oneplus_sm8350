@@ -1,0 +1,341 @@
+name: SUSFS latest upstream on d8aafb latest-kpm-patch build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - review/susfs-v240-5.10-copy-test
+    paths:
+      - '.github/workflows/test-susfs-latest-d8aafb-kpm.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: susfs-latest-d8aafb-kpm-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout patch repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Checkout Linux 5.4 kernel
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Apply current kernel and SukiSU patches
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel-latest-kpm.patch"
+
+          KSU="$PWD/KernelSU"
+          git init "$KSU"
+          git -C "$KSU" fetch --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            d8aafb76eeef070dad2dc39161ddf922545fce90
+          git -C "$KSU" checkout --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
+          cd "$KSU"
+          patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
+          cd "${GITHUB_WORKSPACE}/kernel_source"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+      - name: Fetch and copy official SUSFS latest upstream 5.10 source
+        run: |
+          set -euo pipefail
+          SUSFS_COMMIT=6205b1e5c24710b3b07505a2e6984dbba7dcf6a6
+          SUSFS_DIR="${GITHUB_WORKSPACE}/susfs_upstream"
+          KERNEL="${GITHUB_WORKSPACE}/kernel_source"
+          mkdir -p "$SUSFS_DIR"
+          git -C "$SUSFS_DIR" init -q
+          git -C "$SUSFS_DIR" remote add origin https://gitlab.com/simonpunk/susfs4ksu.git
+          git -C "$SUSFS_DIR" fetch --depth=1 origin "$SUSFS_COMMIT"
+          git -C "$SUSFS_DIR" checkout --detach FETCH_HEAD
+          test "$(git -C "$SUSFS_DIR" rev-parse HEAD)" = "$SUSFS_COMMIT"
+
+          UPSTREAM_FS="$SUSFS_DIR/kernel_patches/fs/susfs.c"
+          UPSTREAM_INC="$SUSFS_DIR/kernel_patches/include/linux"
+          test -s "$UPSTREAM_FS"
+          test -s "$UPSTREAM_INC/susfs.h"
+
+          mkdir -p "${GITHUB_WORKSPACE}/susfs-source-diff/current"
+          cp "$KERNEL/fs/susfs.c" "${GITHUB_WORKSPACE}/susfs-source-diff/current/susfs.c"
+          cp "$KERNEL/include/linux"/susfs*.h "${GITHUB_WORKSPACE}/susfs-source-diff/current/"
+
+          rm -f "$KERNEL/include/linux"/susfs*.h
+          cp "$UPSTREAM_FS" "$KERNEL/fs/susfs.c"
+          mapfile -t UPSTREAM_HEADERS < <(find "$UPSTREAM_INC" -maxdepth 1 -type f -name 'susfs*.h' | sort)
+          test "${#UPSTREAM_HEADERS[@]}" -gt 0
+          cp "${UPSTREAM_HEADERS[@]}" "$KERNEL/include/linux/"
+
+          # Linux 5.4 needs these declarations at this header include site.
+          # Keep the upstream latest upstream contents otherwise unchanged.
+          python3 - "$KERNEL/include/linux/susfs_def.h" <<'PY'
+          import pathlib
+          import sys
+
+          p = pathlib.Path(sys.argv[1])
+          lines = p.read_text().splitlines()
+          needle = "#include <linux/string.h>"
+          if lines.count(needle) != 1:
+              raise SystemExit("unexpected upstream susfs_def.h include block")
+          index = lines.index(needle) + 1
+          lines[index:index] = ["#include <linux/cred.h>", "#include <linux/thread_info.h>"]
+
+          slash = chr(92)
+          macro_names = [
+              "SUSFS_IS_INODE_SUS_MAP",
+              "SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK",
+              "SUSFS_IS_INODE_OPEN_REDIRECT",
+          ]
+          for name in macro_names:
+              start = next((i for i, line in enumerate(lines)
+                            if line.startswith(f"#define {name}(inode)")), None)
+              if start is None or not lines[start].rstrip().endswith(slash):
+                  raise SystemExit(f"missing upstream macro: {name}")
+              end = start + 1
+              parts = []
+              while end < len(lines):
+                  part = lines[end].strip()
+                  continued = part.endswith(slash)
+                  if continued:
+                      part = part[:-1].rstrip()
+                  parts.append(part)
+                  end += 1
+                  if not continued:
+                      break
+              else:
+                  raise SystemExit(f"unterminated upstream macro: {name}")
+              expression = " ".join(parts)
+              lines[start:end] = [f"#define {name}(inode) {slash}", f"        ({expression})"]
+
+          p.write_text("\n".join(lines) + "\n")
+          PY
+
+          # Linux 5.4 fsnotify API adapter: keep upstream handler logic.
+          KSU="$KERNEL/KernelSU"
+          python3 - "$KERNEL/fs/susfs.c" "$KERNEL/fs/namei.c" "$KERNEL/security/selinux/avc.c" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          susfs_c, namei_c, avc_c = map(pathlib.Path, sys.argv[1:])
+          source = susfs_c.read_text()
+
+          old_signature = re.compile(
+              r"static int susfs_handle_sdcard_inode_event\(struct fsnotify_mark \*mark, u32 mask,\s*"
+              r"struct inode \*inode, struct inode \*dir,\s*"
+              r"const struct qstr \*file_name, u32 cookie\)"
+          )
+          new_signature = (
+              "static int susfs_handle_sdcard_inode_event(struct fsnotify_group *group,\n"
+              "\t\tstruct inode *inode, u32 mask, const void *data, int data_type,\n"
+              "\t\tconst struct qstr *file_name, u32 cookie,\n"
+              "\t\tstruct fsnotify_iter_info *iter_info)"
+          )
+          source, count = old_signature.subn(new_signature, source)
+          if count != 1:
+              raise SystemExit(f"expected one upstream fsnotify inode handler, found {count}")
+
+          old_ops = re.compile(
+              r"static const struct fsnotify_ops fsnotify_ops = \{\s*"
+              r"\.handle_inode_event = susfs_handle_sdcard_inode_event,\s*"
+              r"\};"
+          )
+          new_ops = (
+              "static void susfs_free_mark(struct fsnotify_mark *mark)\n"
+              "{\n\tkfree(mark);\n}\n\n"
+              "static const struct fsnotify_ops fsnotify_ops = {\n"
+              "\t.free_mark = susfs_free_mark,\n"
+              "\t.handle_event = susfs_handle_sdcard_inode_event,\n"
+              "};"
+          )
+          source, count = old_ops.subn(new_ops, source)
+          if count != 1:
+              raise SystemExit(f"expected one upstream fsnotify ops table, found {count}")
+          susfs_c.write_text(source)
+
+          # The global UID-scheme atomic_open bypass was migration-only code;
+          # it is absent from upstream latest upstream, so restore the 5.4 VFS branch.
+          namei = namei_c.read_text()
+          namei = namei.replace(
+              "extern bool susfs_open_redirect_should_bypass_atomic_open(void);\n",
+              "",
+          )
+          old_atomic = (
+              "#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n"
+              "\tif (dir_inode->i_op->atomic_open &&\n"
+              "\t    !(nd->dfd != -1 && susfs_open_redirect_should_bypass_atomic_open())) {\n"
+              "#else\n"
+              "\tif (dir_inode->i_op->atomic_open) {\n"
+              "#endif"
+          )
+          new_atomic = "\tif (dir_inode->i_op->atomic_open) {"
+          if namei.count(old_atomic) != 1:
+              raise SystemExit("expected exactly one migration-only atomic_open bypass")
+          namei = namei.replace(old_atomic, new_atomic)
+          namei_c.write_text(namei)
+
+          # SID caching is already refreshed by SukiSU after policy updates.
+          # The extra lazy initializer in fs/susfs.c was not upstream code.
+          avc = avc_c.read_text()
+          avc, count = re.subn(
+              r"(?m)^\s*extern void susfs_init_selinux_sids\(void\);\n", "", avc
+          )
+          if count != 1:
+              raise SystemExit(f"expected one migration-only SID initializer declaration, found {count}")
+          avc, count = re.subn(r"(?m)^\s*susfs_init_selinux_sids\(\);\n", "", avc)
+          if count != 1:
+              raise SystemExit(f"expected one migration-only SID initializer call, found {count}")
+          avc_c.write_text(avc)
+          PY
+
+          {
+            echo "SUSFS official repository: https://gitlab.com/simonpunk/susfs4ksu"
+            echo "SUSFS pinned commit: $SUSFS_COMMIT"
+            echo "SUSFS version line:"
+            grep -n 'SUSFS_VERSION' "$KERNEL/include/linux/susfs.h" || true
+            echo "Copied upstream headers:"
+            printf '%s\n' "${UPSTREAM_HEADERS[@]}"
+            echo "SHA256:"
+            sha256sum "$KERNEL/fs/susfs.c" "$KERNEL/include/linux"/susfs*.h
+          } | tee "${GITHUB_WORKSPACE}/susfs-source-manifest.txt"
+
+          diff -u "${GITHUB_WORKSPACE}/susfs-source-diff/current/susfs.c" "$KERNEL/fs/susfs.c" \
+            > "${GITHUB_WORKSPACE}/susfs-source-diff/susfs.c.diff" || true
+          for upstream_header in "${UPSTREAM_HEADERS[@]}"; do
+            header_name="$(basename "$upstream_header")"
+            if [ -f "${GITHUB_WORKSPACE}/susfs-source-diff/current/$header_name" ]; then
+              diff -u "${GITHUB_WORKSPACE}/susfs-source-diff/current/$header_name" \
+                "$KERNEL/include/linux/$header_name" \
+                > "${GITHUB_WORKSPACE}/susfs-source-diff/$header_name.diff" || true
+            else
+              echo "No previous patched header: $header_name" \
+                > "${GITHUB_WORKSPACE}/susfs-source-diff/$header_name.diff"
+            fi
+          done
+
+          # Generate the complete, final patch pair from this tested source tree.
+          # Do not carry the build-only SukiSU Kconfig symlink into the kernel patch.
+          git -C "$KERNEL" checkout -- drivers/Kconfig
+          git -C "$KERNEL" add -N \
+            fs/proc/bootconfig.c \
+            include/linux/bootconfig.h \
+            lib/bootconfig.c \
+            fs/susfs.c \
+            include/linux/susfs.h \
+            include/linux/susfs_def.h
+          mkdir -p "${GITHUB_WORKSPACE}/updated-patches"
+          git -C "$KERNEL" diff --binary --full-index HEAD \
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+          git -C "$KERNEL/KernelSU" diff --binary --full-index HEAD -- \
+            kernel/extension/dynamic_sig_fallback.c \
+            kernel/feature/sucompat.c \
+                        kernel/manager/pkg_observer.c \
+            kernel/policy/app_profile.c \
+            kernel/selinux/selinux.c \
+            kernel/selinux/sepolicy.c \
+            kernel/supercall/supercall.c \
+            > "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+          test -s "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          {
+            echo "Kernel patch:"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.kernel-latest-kpm.patch"
+            echo "SukiSU patch:"
+            sha256sum "${GITHUB_WORKSPACE}/updated-patches/lemonadep.sukisu-latest-kpm.patch"
+          } | tee "${GITHUB_WORKSPACE}/updated-patches/patch-manifest.txt"
+
+      - name: Upload generated final patch pair
+        uses: actions/upload-artifact@v7
+        with:
+          name: SUSFS-latest-d8aafb-latest-kpm-patch-pair
+          path: updated-patches/
+          archive: true
+
+      - name: Setup Google Clang
+        run: |
+          mkdir -p toolchain/clang
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+
+      # Rebuild after removing helpers not present in the official latest upstream sources.
+      - name: Configure and build Linux 5.4
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          OUT="${GITHUB_WORKSPACE}/out"
+          DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
+          IMAGE="$OUT/arch/arm64/boot/Image"
+
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_RPS=y
+          CONFIG_BOOT_CONFIG=y
+          CONFIG_SECCOMP_FILTER=y
+          CONFIG_FANOTIFY=y
+          CONFIG_KSU=y
+          CONFIG_KSU_FEATURE_ADBROOT=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_INLINE_HOOK=y
+          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_SECURITY_YAMA=y
+          CONFIG_NTFS_FS=y
+          EOF
+
+          MAKE_ARGS=(
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            CC=clang
+            KCFLAGS="-Wno-unused-function"
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            LOCALVERSION=-RONOVA
+            O="$OUT"
+          )
+
+          make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
+          scripts/config --file "$OUT/.config" --disable KPM
+          make "${MAKE_ARGS[@]}" olddefconfig
+          make "${MAKE_ARGS[@]}" -j1 prepare
+          make "${MAKE_ARGS[@]}" -j1 scripts
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" 2>&1 | tee "${GITHUB_WORKSPACE}/kernel-build.log"
+          test -s "$IMAGE"
+
+      - name: Upload source comparison and build result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: SUSFS-latest-d8aafb-latest-kpm-5.4-build
+          path: |
+            susfs-source-diff/
+            susfs-source-manifest.txt
+            kernel-build.log
+            out/arch/arm64/boot/Image
+            out/.config
+          if-no-files-found: warn
+          archive: true
