@@ -1,0 +1,116 @@
+name: Publish latest SUSFS d8aafb patches now
+
+on:
+  push:
+    branches:
+      - review/susfs-v240-5.10-copy-test
+    paths:
+      - '.github/workflows/publish-susfs-latest-d8aafb-now.yml'
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-latest-susfs-lineage-24.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout production patch branch
+        uses: actions/checkout@v5
+        with:
+          repository: ${ github.repository }
+          ref: lineage-24.0
+          path: production
+          fetch-depth: 1
+
+      - name: Download full-variant candidate patch pair
+        uses: actions/download-artifact@v5
+        with:
+          name: SUSFS-latest-d8aafb-full-patch-pair
+          repository: ${ github.repository }
+          run-id: 47134758746
+          github-token: ${ secrets.GITHUB_TOKEN }
+          path: candidate/full
+
+      - name: Download latest-kpm candidate patch pair
+        uses: actions/download-artifact@v5
+        with:
+          name: SUSFS-latest-d8aafb-latest-kpm-patch-pair
+          repository: ${ github.repository }
+          run-id: 47135128056
+          github-token: ${ secrets.GITHUB_TOKEN }
+          path: candidate/latest-kpm
+
+      - name: Verify both variants contain the same d8aafb-based patch pair
+        run: |
+          set -euo pipefail
+          cmp -s candidate/full/lemonadep.kernel-new.patch \
+                 candidate/latest-kpm/lemonadep.kernel-latest-kpm.patch
+          cmp -s candidate/full/lemonadep.sukisu-new.patch \
+                 candidate/latest-kpm/lemonadep.sukisu-latest-kpm.patch
+          grep -Fq 'SUSFS_VERSION "v2.4.0"' candidate/full/lemonadep.kernel-new.patch
+          ! grep -Fq 'susfs_open_redirect_should_bypass_atomic_open' candidate/full/lemonadep.kernel-new.patch
+          ! grep -Fq 'susfs_init_selinux_sids' candidate/full/lemonadep.kernel-new.patch
+          grep -Fq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' candidate/full/lemonadep.kernel-new.patch
+
+      - name: Checkout clean Linux 5.4 source
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Zero-fuzz preflight against d8aafb SukiSU baseline
+        run: |
+          set -euo pipefail
+          cd kernel_source
+
+          patch --dry-run --batch --forward --fuzz=0 -p1 \
+            < "$GITHUB_WORKSPACE/candidate/full/lemonadep.kernel-new.patch"
+          patch --batch --forward --fuzz=0 -p1 \
+            < "$GITHUB_WORKSPACE/candidate/full/lemonadep.kernel-new.patch"
+
+          KSU="$PWD/KernelSU"
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git \
+            d8aafb76eeef070dad2dc39161ddf922545fce90
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
+          cd "$KSU"
+
+          patch --dry-run --batch --forward --fuzz=0 -p1 \
+            < "$GITHUB_WORKSPACE/candidate/full/lemonadep.sukisu-new.patch"
+          patch --batch --forward --fuzz=0 -p1 \
+            < "$GITHUB_WORKSPACE/candidate/full/lemonadep.sukisu-new.patch"
+          echo "ZERO_FUZZ_KERNEL=PASS"
+          echo "ZERO_FUZZ_SUKISU_D8AAFB=PASS"
+
+      - name: Update the four production patch files
+        run: |
+          set -euo pipefail
+          cp candidate/full/lemonadep.kernel-new.patch production/
+          cp candidate/full/lemonadep.sukisu-new.patch production/lemonadep.sukisu-new.patch
+          cp candidate/latest-kpm/lemonadep.kernel-latest-kpm.patch production/
+          cp candidate/latest-kpm/lemonadep.sukisu-latest-kpm.patch production/
+
+          cd production
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            lemonadep.kernel-new.patch \
+            lemonadep.sukisu-new.patch \
+            lemonadep.kernel-latest-kpm.patch \
+            lemonadep.sukisu-latest-kpm.patch
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "Production patch pairs already match the tested candidates."
+          else
+            git commit -m "Update both kernel patch pairs to latest SUSFS upstream"
+            git push origin HEAD:lineage-24.0
+          fi
