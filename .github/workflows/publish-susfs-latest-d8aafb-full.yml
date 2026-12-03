@@ -1,0 +1,54 @@
+name: Publish verified latest SUSFS d8aafb full patches
+
+on:
+  workflow_run:
+    workflows:
+      - SUSFS latest upstream on d8aafb full-patch build
+    types:
+      - completed
+    branches:
+      - review/susfs-v240-5.10-copy-test
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: \${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout production branch
+        uses: actions/checkout@v5
+        with:
+          ref: lineage-24.0
+          fetch-depth: 1
+
+      - name: Download patch pair from successful build
+        uses: actions/download-artifact@v5
+        with:
+          name: SUSFS-latest-d8aafb-full-patch-pair
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
+          path: tested-patches
+
+      - name: Publish tested full patch pair
+        run: |
+          set -euo pipefail
+          test -s tested-patches/lemonadep.kernel-new.patch
+          test -s tested-patches/lemonadep.sukisu-new.patch
+          test -s tested-patches/patch-manifest.txt
+
+          cp tested-patches/lemonadep.kernel-new.patch .
+          cp tested-patches/lemonadep.sukisu-new.patch .
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lemonadep.kernel-new.patch lemonadep.sukisu-new.patch
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "Published patch pair already matches the tested build."
+          else
+            git commit -m "Update full kernel patches to latest SUSFS upstream"
+            git push origin HEAD:lineage-24.0
+          fi
