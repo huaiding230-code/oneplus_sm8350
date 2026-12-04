@@ -6,12 +6,11 @@
 # 1. 管理器 APK 检测：严格识别 "." 和 ".."，兼容目录项类型为 DT_UNKNOWN 的情况，并避免因 base.apk 的 d_type 不标准而漏检管理器。
 # 2. SU 兼容路径处理：提供内核侧 sucompat 状态查询和 Linux 5.4 faccessat/newfstatat 路径钩子，将 SU 路径按现有逻辑转换为 shell 路径；重复提示日志改为只输出一次。
 # 3. 优先级 UID 过滤：在 packages.list 更新后重新解析优先级 UID 规则，保持管理器配置与内核过滤表同步。
-# 4. SELinux 域识别：保留 SUSFS 原有的无锁当前 SID 比较，避免策略加载持锁时进入需要重新获取 policy_rwlock 的缓存回退路径。
-# 5. SELinux 策略快照：只记录 KSU 自身新增的 allow 规则，避免后续恢复快照时回滚 Zygisk Next 等第三方组件添加的规则。
-# 6. KSU FD supercall：完善 FD 安装/释放日志，并限制非 root 请求只能由管理器 UID 发起。
-# 7. Seccomp 保留：管理器和 Root 授权分支保留继承的 Seccomp filter，只把当前 ABI 对应的 reboot 系统调用加入内核 action_cache，供 KSU FD 握手使用。
-# 8. KSU 管理进程标记：在 sucompat 的 Seccomp 快速拒绝判断之前检查 TIF_KSU_MANAGED；未标记进程仍遵循原有 Seccomp 限制。
-# 9. 其他修正：保持现有 root profile/权限处理路径，减少重复的状态提示日志。
+# 4. SELinux 策略快照：只记录 KSU 自身新增的 allow 规则，避免后续恢复快照时回滚 Zygisk Next 等第三方组件添加的规则。
+# 4. KSU FD supercall：完善 FD 安装/释放日志，并限制非 root 请求只能由管理器 UID 发起。
+# 4. Seccomp 保留：管理器和 Root 授权分支保留继承的 Seccomp filter，只把当前 ABI 对应的 reboot 系统调用加入内核 action_cache，供 KSU FD 握手使用。
+# 4. KSU 管理进程标记：在 sucompat 的 Seccomp 快速拒绝判断之前检查 TIF_KSU_MANAGED；未标记进程仍遵循原有 Seccomp 限制。
+# 4. 其他修正：保持现有 root profile/权限处理路径，减少重复的状态提示日志。
 #
 # 说明：本补丁只针对上述 d8aafb 固定基线；不要套用到其他 SukiSU 提交。
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
