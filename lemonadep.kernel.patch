@@ -6226,7 +6226,6 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..2465511f28669fed531cb4bdf311831e
  	seqno = ++state->ss->latest_granting;
  	write_unlock_irq(&state->ss->policy_rwlock);
  
-
 diff --git a/security/selinux/ss/status.c b/security/selinux/ss/status.c
 index 3c554a442467d1f09cf27103b63ae316f9ce38ea..131be7e3d0ea7468243b7564408b7a389818e8ce 100644
 --- a/security/selinux/ss/status.c
