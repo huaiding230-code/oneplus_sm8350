@@ -13,7 +13,7 @@
 # 8. KSU 管理进程标记：在 sucompat 的 Seccomp 快速拒绝判断之前检查 TIF_KSU_MANAGED；未标记进程仍遵循原有 Seccomp 限制。
 # 9. 其他修正：保持现有 root profile/权限处理路径，减少重复的状态提示日志。
 #
-# 说明：本补丁只针对上述 d8aafb 固定基线；不要套用到 025 或其他 SukiSU 提交。
+# 说明：本补丁只针对上述 d8aafb 固定基线；不要套用到其他 SukiSU 提交。
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
