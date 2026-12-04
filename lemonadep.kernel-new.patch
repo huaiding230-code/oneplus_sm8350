@@ -8036,7 +8036,6 @@ index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c
  	mutex_unlock(&ipa_pm_ctx->client_mutex);
 
 diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
-index a6f90d9cea4777b6b7466e959a0b79c78d40f3ae..0000000000000000000000000000000000000000 100644
 --- a/include/linux/seccomp.h
 +++ b/include/linux/seccomp.h
 @@ -16,6 +16,11 @@
@@ -8052,7 +8051,6 @@ index a6f90d9cea4777b6b7466e959a0b79c78d40f3ae..00000000000000000000000000000000
   * struct seccomp - the state of a seccomp'ed process
   *
 diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
-index 30256233788b2c1b65e52c79e1493116d0514c18..0000000000000000000000000000000000000000 100644
 --- a/arch/arm64/include/asm/seccomp.h
 +++ b/arch/arm64/include/asm/seccomp.h
 @@ -15,6 +15,7 @@
@@ -8064,7 +8062,6 @@ index 30256233788b2c1b65e52c79e1493116d0514c18..00000000000000000000000000000000
  
  #include <asm-generic/seccomp.h>
 diff --git a/kernel/seccomp.c b/kernel/seccomp.c
-index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..0000000000000000000000000000000000000000 100644
 --- a/kernel/seccomp.c
 +++ b/kernel/seccomp.c
 @@ -348,6 +348,22 @@
