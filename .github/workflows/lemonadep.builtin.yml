@@ -38,7 +38,9 @@ jobs:
           set -euo pipefail
           mkdir -p toolchain/clang
           curl -fL --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r1/clang-r596125.tar.gz" | tar -xz -C toolchain/clang
-          echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+          CLANG_BIN="${GITHUB_WORKSPACE}/toolchain/clang/bin"
+          echo "$CLANG_BIN" >> "$GITHUB_PATH"
+          export PATH="$CLANG_BIN:$PATH"
           clang --version | tee clang-version.txt
           grep -q 'r596125' clang-version.txt
 
