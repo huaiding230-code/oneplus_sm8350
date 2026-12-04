@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   publish:
-    if: \${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout production branch
@@ -32,8 +32,8 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: SUSFS-latest-d8aafb-full-patch-pair
-          run-id: \${{ github.event.workflow_run.id }}
-          github-token: \${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: tested-patches
 
       - name: Reject stale SUSFS candidate patches
