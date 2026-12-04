@@ -32,12 +32,15 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 4. 配置 Google Clang
-      - name: "4. Setup Google Clang"
+      # 4. 配置 LineageOS Android 17 官方 Clang r596125
+      - name: "4. Setup Official Clang r596125"
         run: |
+          set -euo pipefail
           mkdir -p toolchain/clang
-          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r614150.tar.gz" | tar -xz -C toolchain/clang
+          curl -fL --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r1/clang-r596125.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
+          clang --version | tee clang-version.txt
+          grep -q 'r596125' clang-version.txt
 
       # 5. 应用内核补丁
       - name: "5. Apply kernel patch"
