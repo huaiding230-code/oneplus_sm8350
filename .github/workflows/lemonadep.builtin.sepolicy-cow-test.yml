@@ -50,14 +50,18 @@ jobs:
       # 6. 拉取 adb43864a4 并预检、应用现有 SukiSU 补丁
       - name: "6. Preflight and integrate SukiSU adb43864a4"
         run: |
-          EXPECTED=adb43864a4fd4ad705c78b13a3cbbd162fa474bcc4d
+          EXPECTED=adb43864a4
+          PARENT=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
 
           git init "$KSU"
-          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
-          git -C "$KSU" checkout --detach FETCH_HEAD
-          test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
+          git -C "$KSU" fetch --depth=500 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git
+          git -C "$KSU" checkout --detach "$EXPECTED"
+          ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
+          test "${ACTUAL:0:10}" = "$EXPECTED"
+          test "$(git -C "$KSU" rev-parse HEAD^)" = "$PARENT"
+          echo "SUKISU_SOURCE=$ACTUAL"
 
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
