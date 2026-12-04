@@ -1,4 +1,4 @@
-name: publish-susfs-latest-d8aafb-full.yml
+name: publish-susfs-latest-builtin.yml
 
 on:
   workflow_run:
@@ -79,23 +79,34 @@ jobs:
           test -s tested-patches/lemonadep.sukisu-new.patch
           test -s tested-patches/patch-manifest.txt
 
-          cp tested-patches/lemonadep.kernel-new.patch .
-          cp tested-patches/lemonadep.sukisu-new.patch .
+          cp tested-patches/lemonadep.kernel-new.patch lemonadep.kernel.patch
+          cp tested-patches/lemonadep.sukisu-new.patch lemonadep.sukisu.patch
 
-          PATCH_TMP="$(mktemp)"
+          KERNEL_HEADER="$(mktemp)"
           {
-            echo "# OnePlus 9 Pro / LineageOS 24.0 / Android 17 / Linux 5.4"
-            echo "# SUSFS upstream: simonpunk/susfs4ksu gki-android12-5.10"
-            echo "# SUSFS commit: 6205b1e5c24710b3b07505a2e6984dbba7dcf6a6 (2026-11-28)"
-            echo "# 5.4 compatibility: fsnotify handle_event/free_mark, required headers and macro parentheses."
-            echo "# Migration-only atomic_open UID bypass and lazy SELinux SID initializer are removed."
-            cat lemonadep.kernel-new.patch
-          } > "$PATCH_TMP"
-          mv "$PATCH_TMP" lemonadep.kernel-new.patch
+            echo "# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁"
+            echo "# 本补丁集成 KernelSU 与 SUSFS：SUS_PATH、SUS_MOUNT、SUS_MAP、SUS_KSTAT、OPEN_REDIRECT、优先级 UID 过滤。"
+            echo "# 同时包含 VFS/procfs/SELinux 适配、uname/cmdline/bootconfig 伪装、KSU 内核钩子及 Seccomp reboot FD 握手缓存。"
+            echo "# 还包含 QRTR/GLINK 待机唤醒策略调整、bootconfig 支持、zRAM LZ4 默认压缩等补丁内改动。"
+            echo "# 具体改动以本文件后续 diff 为准；运行时功能仍受内核配置和管理器设置控制。"
+            cat lemonadep.kernel.patch
+          } > "$KERNEL_HEADER"
+          mv "$KERNEL_HEADER" lemonadep.kernel.patch
+
+          SUKISU_HEADER="$(mktemp)"
+          {
+            echo "# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 补丁"
+            echo "# 基线：SukiSU d8aafb76eeef070dad2dc39161ddf922545fce90。"
+            echo "# 本补丁包含管理器 APK 检测兼容修正、SU 兼容路径内核钩子、优先级 UID 过滤表刷新、KSU SELinux 域识别。"
+            echo "# 同时只快照 KSU 自身 SELinux allow 规则、限制 KSU FD supercall 请求来源，并保留 Seccomp filter。"
+            echo "# 管理器/授权分支仅缓存当前 ABI 的 reboot FD 握手系统调用；未标记进程继续遵守原有 Seccomp 限制。"
+            cat lemonadep.sukisu.patch
+          } > "$SUKISU_HEADER"
+          mv "$SUKISU_HEADER" lemonadep.sukisu.patch
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add lemonadep.kernel-new.patch lemonadep.sukisu-new.patch
+          git add lemonadep.kernel.patch lemonadep.sukisu.patch
           git diff --cached --check
           if git diff --cached --quiet; then
             echo "Published patch pair already matches the tested build."

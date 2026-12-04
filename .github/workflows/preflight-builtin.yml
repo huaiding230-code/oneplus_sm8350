@@ -8,19 +8,17 @@ on:
     paths:
       - 'lemonadep.kernel.patch'
       - 'lemonadep.sukisu.patch'
-      - '.github/workflows/preflight-builtin.yml'
       - '.github/workflows/lemonadep.builtin.yml'
-
 permissions:
   contents: read
 
 concurrency:
-  group: builtin-patch-preflight-${{ github.ref }}
+  group: builtin-d8aafb-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: Check builtin patches and AnyKernel3 package
+    name: Check d8aafb patches and full workflow
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -33,7 +31,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      # 2. 拉取 LineageOS 内核源码
+      # 2. 拉取目标内核源码
       - name: "2. Checkout Kernel Source"
         uses: actions/checkout@v5
         with:
@@ -42,92 +40,95 @@ jobs:
           path: kernel_source
           fetch-depth: 1
 
-      # 3. 检查内核补丁
-      - name: "3. Preflight - Check kernel patch"
+      # 3. 确认 full 工作流和补丁都锁定到 d8aafb
+      - name: "3. Verify d8aafb pin and patch inputs"
+        run: |
+          set -euo pipefail
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.yml"
+
+          test -s "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
+          test -s "$FULL"
+
+          grep -Fq "$EXPECTED" "$FULL"
+          grep -Fq 'lemonadep.kernel.patch' "$FULL"
+          grep -Fq 'lemonadep.sukisu.patch' "$FULL"
+
+          if grep -Fq '025fc9e5609add390d7490c24d8a2afafaceff8e' "$FULL"; then
+            echo "full 工作流仍引用 025 基线"
+            exit 1
+          fi
+          if grep -Eq 'lemonadep\.(kernel|sukisu)-new\.patch' "$FULL"; then
+            echo "builtin 工作流仍引用 -new 补丁"
+            exit 1
+          fi
+
+          echo "WORKFLOW_D8AAFB_PIN=PASS"
+          echo "PATCH_INPUTS=PASS"
+
+      # 4. 对目标内核执行零 fuzz 预检并实际应用
+      - name: "4. Preflight and apply kernel.patch"
         run: |
           set -euo pipefail
           PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.patch"
           cd "$GITHUB_WORKSPACE/kernel_source"
-          test -s "$PATCH"
+
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+
+          test -f fs/susfs.c
+          test -f include/linux/susfs.h
+
           echo "KERNEL_PATCH=PASS"
 
-      # 4. 拉取固定 SukiSU 源码并检查补丁
-      - name: "4. Preflight - Check SukiSU patch"
+      # 5. 拉取准确的 d8aafb SukiSU 源码
+      - name: "5. Checkout pinned SukiSU d8aafb"
+        run: |
+          set -euo pipefail
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 \
+            https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+
+          ACTUAL="$(git -C "$KSU" rev-parse HEAD)"
+          test "$ACTUAL" = "$EXPECTED"
+          echo "SUKISU_SOURCE=$ACTUAL"
+
+      # 6. 对 d8aafb SukiSU 执行零 fuzz 预检并实际应用
+      - name: "6. Preflight and apply sukisu.patch to d8aafb"
         run: |
           set -euo pipefail
           PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
-          git init "$KSU"
-          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git 025fc9e5609add390d7490c24d8a2afafaceff8e
-          git -C "$KSU" checkout --detach FETCH_HEAD
-          test "$(git -C "$KSU" rev-parse HEAD)" = "025fc9e5609add390d7490c24d8a2afafaceff8e"
+
           test -s "$PATCH"
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+
           echo "SUKISU_PATCH=PASS"
 
-      # 5. 签出 builtin 工作流固定使用的 AnyKernel3
-      - name: "5. Checkout pinned AnyKernel3"
-        uses: actions/checkout@v5
-        with:
-          repository: huaiding230-code/AnyKernel3
-          ref: 60340c301ced9c923e02f05f1dd435c2f84d63c4
-          path: AnyKernel3
-          fetch-depth: 1
-
-      # 6. 按 builtin 工作流方式打包并检查 ZIP
-      - name: "6. Preflight - Pack and verify builtin ZIP"
+      # 7. 按 full 工作流相同方式接入 Kbuild
+      - name: "7. Verify KernelSU Kbuild integration"
         run: |
           set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
 
-          AK3="$GITHUB_WORKSPACE/AnyKernel3"
-          STAGE="$GITHUB_WORKSPACE/preflight_stage"
-          ARTIFACTS="$GITHUB_WORKSPACE/preflight_artifacts"
-          ARCHIVE="$ARTIFACTS/PRE-FLIGHT-DO-NOT-FLASH-SukiSU-SUSFS-Kernel-Lineage-OP9P.zip"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-          mkdir -p "$STAGE" "$ARTIFACTS"
-          cp -a "$AK3/." "$STAGE/"
-          printf '%s\n' 'PRE-FLIGHT PLACEHOLDER - NOT A REAL KERNEL IMAGE' > "$STAGE/Image"
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin + SUSFS for OnePlus 9 Pro/' "$STAGE/anykernel.sh"
+          test -L drivers/kernelsu
+          test -f drivers/kernelsu/Kconfig
+          test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
 
-          test "$(grep -Ec '^kernel[.]string=' "$STAGE/anykernel.sh")" -eq 1
-          grep -qx 'device.name2=lemonadep' "$STAGE/anykernel.sh"
-          grep -qx 'device.name5=OnePlus9Pro' "$STAGE/anykernel.sh"
-          if grep -Eq '^device.name(1=lemonade|4=OnePlus9)$' "$STAGE/anykernel.sh"; then
-            echo "AK3 中仍有一加 9 设备识别项"
-            exit 1
-          fi
-
-          (
-            cd "$STAGE"
-            zip -r9 "$ARCHIVE" * -x README.md '*placeholder'
-          )
-
-          zip -T "$ARCHIVE"
-          unzip -Z1 "$ARCHIVE" | grep -qx 'Image'
-          unzip -Z1 "$ARCHIVE" | grep -qx 'anykernel.sh'
-          unzip -p "$ARCHIVE" anykernel.sh | grep -qx 'device.name2=lemonadep'
-          unzip -p "$ARCHIVE" anykernel.sh | grep -qx 'device.name5=OnePlus9Pro'
-          if unzip -p "$ARCHIVE" anykernel.sh | grep -Eq '^device.name(1=lemonade|4=OnePlus9)$'; then
-            echo "打包后的 ZIP 仍包含一加 9 设备识别项"
-            exit 1
-          fi
-
-          test "$(find "$ARTIFACTS" -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 1
-          echo "BUILTIN_AK3_PACKAGE=PASS"
-
-      # 7. 上传 builtin 预检 ZIP（占位镜像，不可刷入）
-      - name: "7. Preflight - Upload builtin package"
-        uses: actions/upload-artifact@v7
-        with:
-          name: DO-NOT-FLASH-builtin-preflight-${{ github.run_number }}
-          path: preflight_artifacts/PRE-FLIGHT-DO-NOT-FLASH-SukiSU-SUSFS-Kernel-Lineage-OP9P.zip
-          if-no-files-found: error
-          retention-days: 1
-          archive: false
+          git diff --check
+          echo "KERNELSU_KBUILD=PASS"
 
       # 8. 汇总
       - name: "8. Preflight Result"
         run: |
-          echo "Builtin kernel patch, SukiSU patch, AnyKernel3 ZIP packaging and artifact upload all passed."
+          echo "SukiSU d8aafb source, both builtin patches, Kbuild integration and full-workflow pin all passed."
