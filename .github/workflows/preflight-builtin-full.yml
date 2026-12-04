@@ -44,7 +44,7 @@ jobs:
       - name: "3. Verify d8aafb pin and patch inputs"
         run: |
           set -euo pipefail
-          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
           FULL="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.full.yml"
 
           test -s "$GITHUB_WORKSPACE/lemonadep.kernel-new.patch"
@@ -86,7 +86,7 @@ jobs:
       - name: "5. Checkout pinned SukiSU d8aafb"
         run: |
           set -euo pipefail
-          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
 
           git init -q "$KSU"

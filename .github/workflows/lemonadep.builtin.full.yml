@@ -51,9 +51,9 @@ jobs:
           set -euo pipefail
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
-          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git ff3502b14d701d4151d8d77caa8360ceca1a1967
+          git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git d8aafb76eeef070dad2dc39161ddf922545fce90
           git -C "$KSU" checkout --detach FETCH_HEAD
-          test "$(git -C "$KSU" rev-parse HEAD)" = "ff3502b14d701d4151d8d77caa8360ceca1a1967"
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
           cd "$KSU"
           patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu-new.patch"
           cd "${GITHUB_WORKSPACE}/kernel_source"
