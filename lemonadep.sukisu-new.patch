@@ -313,7 +313,6 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..0cc469520efd9a0c64ccfa68ac8b5988
  			ksu_close_fd(fd);
 
 diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
-index bd55641801950eb45bdbb238f390c04c002a12a0..0000000000000000000000000000000000000000 100644
 --- a/kernel/hook/setuid_hook.c
 +++ b/kernel/hook/setuid_hook.c
 @@ -1,3 +1,21 @@
@@ -434,7 +433,6 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
  	}
  
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
-index 0a58cf219f6270617977cac0cf5b4c58558876ab..0000000000000000000000000000000000000000 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
 @@ -436,14 +436,14 @@
