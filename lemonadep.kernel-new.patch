@@ -8039,30 +8039,38 @@ diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
 index a6f90d9cea4777b6b7466e959a0b79c78d40f3ae..0000000000000000000000000000000000000000 100644
 --- a/include/linux/seccomp.h
 +++ b/include/linux/seccomp.h
-@@ -18,3 +18,8 @@
- struct seccomp_filter;
+@@ -16,6 +16,11 @@
+ #include <asm/seccomp.h>
  
+ struct seccomp_filter;
++
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
 +extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
 +				    bool compat);
 +#endif
-+
  /**
+  * struct seccomp - the state of a seccomp'ed process
+  *
 diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
 index 30256233788b2c1b65e52c79e1493116d0514c18..0000000000000000000000000000000000000000 100644
 --- a/arch/arm64/include/asm/seccomp.h
 +++ b/arch/arm64/include/asm/seccomp.h
-@@ -15,2 +15,3 @@
- #define __NR_seccomp_sigreturn_32		__NR_compat_rt_sigreturn
-+#define SECCOMP_KSU_COMPAT_NR_REBOOT		88
+@@ -15,6 +15,7 @@
+ #define __NR_seccomp_write_32		__NR_compat_write
+ #define __NR_seccomp_exit_32		__NR_compat_exit
+ #define __NR_seccomp_sigreturn_32	__NR_compat_rt_sigreturn
++#define SECCOMP_KSU_COMPAT_NR_REBOOT	88
  #endif /* CONFIG_COMPAT */
+ 
+ #include <asm-generic/seccomp.h>
 diff --git a/kernel/seccomp.c b/kernel/seccomp.c
 index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..0000000000000000000000000000000000000000 100644
 --- a/kernel/seccomp.c
 +++ b/kernel/seccomp.c
-@@ -350,3 +350,19 @@
+@@ -348,6 +348,22 @@
+ 	return false;
+ }
  #endif /* SECCOMP_ARCH_NATIVE */
- 
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
 +void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
 +			     bool compat)
@@ -8079,5 +8087,6 @@ index 1ec9bdc1e20830838355e7e0b9b0e1cbf0c5270b..00000000000000000000000000000000
 +#endif
 +}
 +#endif
-+
+ 
  /**
+  * seccomp_run_filters - evaluates all seccomp filters against @sd
