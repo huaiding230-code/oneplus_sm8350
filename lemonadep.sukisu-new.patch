@@ -316,7 +316,7 @@ diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 index bd55641801950eb45bdbb238f390c04c002a12a0..0000000000000000000000000000000000000000 100644
 --- a/kernel/hook/setuid_hook.c
 +++ b/kernel/hook/setuid_hook.c
-@@ -1,3 +1,18 @@
+@@ -1,3 +1,21 @@
 +/* 按当前进程 ABI，只放行 KSU FD 握手所需的 reboot 系统调用。 */
 +static inline void ksu_cache_reboot_for_current(void)
 +{
@@ -338,7 +338,7 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
  static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
  {
  	if (!new || !old)
-@@ -16,21 +31,20 @@
+@@ -13,26 +31,23 @@
  	if (IS_ENABLED(CONFIG_KSU_DEBUG))
  		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
  
@@ -346,9 +346,6 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 -	// lets just do the original thing where we disable seccomp
 -	if (unlikely(is_uid_manager(new_uid)))
 -		goto install_ksu_fd;
--
--	if (ksu_is_allow_uid_for_current(new_uid))
--		goto kill_seccomp;
 +	if (unlikely(is_uid_manager(new_uid))) {
 +		ksu_cache_reboot_for_current();
 +		pr_info("install fd for manager: %d\n", new_uid);
@@ -356,7 +353,9 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 +		set_thread_flag(TIF_KSU_MANAGED);
 +		return;
 +	}
-+
+ 
+-	if (ksu_is_allow_uid_for_current(new_uid))
+-		goto kill_seccomp;
 +	if (ksu_is_allow_uid_for_current(new_uid)) {
 +		ksu_cache_reboot_for_current();
 +		set_thread_flag(TIF_KSU_MANAGED);
@@ -376,8 +375,12 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 -	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
 -	return;
  }
-@@ -68,10 +68,12 @@ static int handle_zygote_setresuid(uid_t ruid)
+ 
+ #ifdef CONFIG_KSU_SUSFS
+@@ -67,11 +82,12 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
  	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
 -	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
 +	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
  	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
@@ -388,7 +391,11 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
-@@ -86,8 +88,9 @@ static int handle_zygote_setresuid(uid_t ruid)
+ 
+@@ -83,9 +99,10 @@
+ 		goto do_umount;
+ 	}
+ 
 -	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
 +	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
  	if (ksu_is_allow_uid_for_current(ruid)) {
@@ -397,8 +404,11 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
-@@ -118,10 +121,12 @@ static int handle_zygote_next_setresuid(uid_t ruid)
+ 
+@@ -115,11 +132,12 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
  	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
 -	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
 +	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
  	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
@@ -409,7 +419,11 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
-@@ -136,8 +141,9 @@ static int handle_zygote_next_setresuid(uid_t ruid)
+ 
+@@ -132,9 +150,10 @@
+ 		goto do_susfs_work;
+ 	}
+ 
 -	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
 +	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
  	if (ksu_is_allow_uid_for_current(ruid)) {
@@ -418,12 +432,16 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..00000000000000000000000000000000
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
-
+ 
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 index 0a58cf219f6270617977cac0cf5b4c58558876ab..0000000000000000000000000000000000000000 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -437,11 +437,11 @@ static __always_inline bool is_su_allowed(const void **ptr_to_check)
+@@ -436,14 +436,14 @@
+ #endif // KSU_CAN_USE_JUMP_LABEL
+ #endif
+ 
+-	// put ret hot on insn pipeline
 -	if (likely(ksu_is_seccomp_enabled()))
 -		return false;
 -
@@ -436,3 +454,5 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..00000000000000000000000000000000
 +		return false;
 +
  #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
+ 	if (!ksu_is_allow_uid_for_current(current_uid().val))
+ 		return false;
