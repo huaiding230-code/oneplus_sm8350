@@ -6214,18 +6214,39 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..2465511f28669fed531cb4bdf311831e
  static int security_context_to_sid_core(struct selinux_state *state,
  					const char *scontext, u32 scontext_len,
  					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-@@ -2276,6 +2368,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+@@ -2276,6 +2371,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
  	oldmapping = state->ss->map.mapping;
  	state->ss->map.mapping = newmap.mapping;
  	state->ss->map.size = newmap.size;
 +#ifdef CONFIG_KSU_SUSFS
-+	if (susfs_is_current_ksu_domain())
++	if (current_ksu_domain)
 +		seqno = state->ss->latest_granting;
 +	else
 +#endif
  	seqno = ++state->ss->latest_granting;
  	write_unlock_irq(&state->ss->policy_rwlock);
  
+@@ -2158,8 +2250,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+ 	struct sidtab_convert_params convert_params;
+ 	struct convert_context_args args;
+ 	u32 seqno;
+ 	int rc = 0;
++#ifdef CONFIG_KSU_SUSFS
++	bool current_ksu_domain;
++#endif
+ 	struct policy_file file = { data, len }, *fp = &file;
+ 
+ 	oldpolicydb = kcalloc(2, sizeof(*oldpolicydb), GFP_KERNEL);
+@@ -2268,6 +2363,9 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+ 	/* Save the old policydb and SID table to free later. */
+ 	memcpy(oldpolicydb, policydb, sizeof(*policydb));
+ 
+ 	/* Install the new policydb and SID table. */
++#ifdef CONFIG_KSU_SUSFS
++	current_ksu_domain = susfs_is_current_ksu_domain();
++#endif
+ 	write_lock_irq(&state->ss->policy_rwlock);
+ 	memcpy(policydb, newpolicydb, sizeof(*policydb));
 diff --git a/security/selinux/ss/status.c b/security/selinux/ss/status.c
 index 3c554a442467d1f09cf27103b63ae316f9ce38ea..131be7e3d0ea7468243b7564408b7a389818e8ce 100644
 --- a/security/selinux/ss/status.c
