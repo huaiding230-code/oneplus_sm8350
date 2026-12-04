@@ -6219,7 +6219,7 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..2465511f28669fed531cb4bdf311831e
  	state->ss->map.mapping = newmap.mapping;
  	state->ss->map.size = newmap.size;
 +#ifdef CONFIG_KSU_SUSFS
-+	if (current_ksu_domain)
++	if (susfs_is_current_ksu_domain())
 +		seqno = state->ss->latest_granting;
 +	else
 +#endif
