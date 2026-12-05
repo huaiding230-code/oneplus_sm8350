@@ -6221,7 +6221,7 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..2465511f28669fed531cb4bdf311831e
  static int security_context_to_sid_core(struct selinux_state *state,
  					const char *scontext, u32 scontext_len,
  					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-@@ -2276,6 +2368,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+@@ -2276,6 +2375,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
  	oldmapping = state->ss->map.mapping;
  	state->ss->map.mapping = newmap.mapping;
  	state->ss->map.size = newmap.size;
