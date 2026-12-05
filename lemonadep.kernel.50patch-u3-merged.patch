@@ -7673,10 +7673,9 @@ index ee2bcca111005d643202d0855896984eaf41a63e..1bc3a0041f11ba7443ebd8ae2a61e825
  {
  	struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
-index 2d41602b60d835218f1544987d4d0d00ef6e578e..580129bd9c2a0735766b198062418ca04d67b4e1 100644
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
-@@ -66,6 +66,12 @@
+@@ -66,6 +66,13 @@
  #include "ebitmap.h"
  #include "audit.h"
  
@@ -7684,12 +7683,13 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..580129bd9c2a0735766b198062418ca0
 +extern bool susfs_is_current_ksu_domain(void);
 +extern bool susfs_is_sus_type_rcu(u32 type_value);
 +extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
++extern struct selinux_state selinux_state;
 +#endif
 +
  /* Policy capability names */
  const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
  	"network_peer_controls",
-@@ -1194,6 +1200,10 @@ void security_compute_av_user(struct selinux_state *state,
+@@ -1194,6 +1201,10 @@
  
  	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
  				  NULL);
@@ -7700,7 +7700,7 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..580129bd9c2a0735766b198062418ca0
   out:
  	read_unlock(&state->ss->policy_rwlock);
  	return;
-@@ -1506,6 +1516,95 @@ static int context_struct_to_sid(struct selinux_state *state,
+@@ -1506,6 +1517,95 @@
  	return sidtab_context_to_sid(sidtab, context, sid);
  }
  
@@ -7796,7 +7796,7 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..580129bd9c2a0735766b198062418ca0
  static int security_context_to_sid_core(struct selinux_state *state,
  					const char *scontext, u32 scontext_len,
  					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-@@ -2276,6 +2375,11 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
+@@ -2276,6 +2376,11 @@
  	oldmapping = state->ss->map.mapping;
  	state->ss->map.mapping = newmap.mapping;
  	state->ss->map.size = newmap.size;
@@ -7808,7 +7808,7 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..580129bd9c2a0735766b198062418ca0
  	seqno = ++state->ss->latest_granting;
  	write_unlock_irq(&state->ss->policy_rwlock);
  
-@@ -3808,3 +3912,252 @@ int security_read_policy(struct selinux_state *state,
+@@ -3808,3 +3913,252 @@
  	return 0;
  
  }
