@@ -370,7 +370,7 @@ index f1e1b14c3cb15fc4fc2c01a0978165832342c5f5..34bcf11e41550a6cc30ee920232d9a6c
 diff --git a/fs/exec.c b/fs/exec.c
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -73,6 +73,15 @@
+@@ -73,6 +73,27 @@
  
  #include <trace/events/sched.h>
  
@@ -378,15 +378,27 @@ diff --git a/fs/exec.c b/fs/exec.c
 +#include <linux/susfs_def.h>
 +#endif
 +
-+#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
-+extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
-+extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
-+#endif
++#ifdef CONFIG_KSU_SUSFS
++extern struct static_key_true ksu_su_compat_enabled;
++extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;
++extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,
++			void *envp, int *flags);
++extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv,
++				void *envp, int *flags);
++extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv,
++				void *envp, int *flags, int *retval);
++#ifndef KSU_NO_PREINIT
++extern int ksu_setup_preinit_file(struct filename **filename_ptr, struct user_arg_ptr *argv_user);
++extern int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr,
++				void *argv_user, void *envp_user,
++				int *flags, int *retval, int *preinit_fd);
++#endif // #ifndef KSU_NO_PREINIT
++#endif // #ifdef CONFIG_KSU_SUSFS
 +
  int suid_dumpable = 0;
  
  static LIST_HEAD(formats);
-@@ -1907,12 +1916,42 @@
+@@ -1907,12 +1928,53 @@
  	return retval;
  }
  
@@ -413,15 +425,26 @@ diff --git a/fs/exec.c b/fs/exec.c
  			      int flags)
  {
 +	int retval;
-+#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
-+	int ksu_sucompat_ret = -EINVAL;
++#ifdef CONFIG_KSU_SUSFS
++	bool is_su_session = false;
 +
-+	if (!IS_ERR_OR_NULL(filename))
-+		ksu_sucompat_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++	/*
++	 * Follow the upstream SUSFS exec order:
++	 * no-su processes bypass sucompat; otherwise check its static key,
++	 * select the SD-card-aware handler, then execute the rewritten filename.
++	 * This SukiSU revision has no SUSFS preinit helper API.
++	 */
++	if (!IS_ERR_OR_NULL(filename) && !susfs_is_current_proc_no_su() &&
++	    static_branch_likely(&ksu_su_compat_enabled)) {
++		if (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted))
++			is_su_session = !ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++		else
++			is_su_session = !ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
++	}
 +#endif
 +	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
-+#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
-+	if (ksu_sucompat_ret == 0)
++#ifdef CONFIG_KSU_SUSFS
++	if (unlikely(is_su_session))
 +		(void)ksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,
 +						       &flags, &retval);
 +#endif
@@ -430,6 +453,7 @@ diff --git a/fs/exec.c b/fs/exec.c
  }
  
  int do_execve_file(struct file *file, void *__argv, void *__envp)
+
 diff --git a/fs/namei.c b/fs/namei.c
 --- a/fs/namei.c
 +++ b/fs/namei.c
@@ -1725,43 +1749,10 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
 +	mutex_lock(&group->mark_mutex);
 +	list_for_each_entry(mark, &group->marks_list, g_list) {
 +		if (!inotify_fdinfo_sus_kstat(m, mark) &&
-+		    !inotify_fdinfo_sus_mount(m, mark, f))
-+			inotify_fdinfo(m, mark);
-+		if (seq_has_overflowed(m))
-+			break;
-+	}
-+	mutex_unlock(&group->mark_mutex);
--	show_fdinfo(m, f, inotify_fdinfo);
- }
- 
- #endif /* CONFIG_INOTIFY_USER */
-@@ -122,9 +134,19 @@
- 		iput(inode);
- 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_VFSMOUNT) {
- 		struct mount *mnt = fsnotify_conn_mount(mark->connector);
-+		int mnt_id = mnt->mnt_id;
- 
-+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+		/* Do not expose a SUSFS-hidden mount ID through fanotify fdinfo. */
-+		if (susfs_is_current_proc_umounted()) {
-+			mnt_id = susfs_get_non_sus_mnt_id_from_mnt(mnt);
-+			if (mnt_id < 0)
-+				return;
-+		}
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+
- 		seq_printf(m, "fanotify mnt_id:%x mflags:%x mask:%x ignored_mask:%x\n",
-+			   mnt_id, mflags, mark->mask, mark->ignored_mask);
--			   mnt->mnt_id, mflags, mark->mask, mark->ignored_mask);
- 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_SB) {
- 		struct super_block *sb = fsnotify_conn_sb(mark->connector);
- 
-
-diff --git a/fs/open.c b/fs/open.c
-index 3f9f5fda8ebf772b6fa3644b17c98d72c2fdc446..5fd1911302da902fc393056ed25fdcaf1a7dcb15 100644
++		    !inotify_fdinfo_sus_mount(mdiff --git a/fs/open.c b/fs/open.c
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -33,8 +33,22 @@
+@@ -33,8 +33,23 @@
  #include <linux/dnotify.h>
  #include <linux/compat.h>
  
@@ -1776,6 +1767,7 @@ index 3f9f5fda8ebf772b6fa3644b17c98d72c2fdc446..5fd1911302da902fc393056ed25fdcaf
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +extern int ksu_handle_faccessat_kernel(int *dfd, struct filename **filename_user, int *mode, int *flags);
 +extern bool ksu_su_compat_is_enabled(void);
++extern bool __ksu_is_allow_uid_for_current(uid_t uid);
 +#elif !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
 +#endif
@@ -1784,7 +1776,7 @@ index 3f9f5fda8ebf772b6fa3644b17c98d72c2fdc446..5fd1911302da902fc393056ed25fdcaf
  int do_truncate(struct dentry *dentry, loff_t length, unsigned int time_attrs,
  	struct file *filp)
  {
-@@ -354,6 +368,12 @@ long do_faccessat(int dfd, const char __user *filename, int mode)
+@@ -354,6 +369,12 @@
  	int res;
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
  
@@ -1792,6 +1784,31 @@ index 3f9f5fda8ebf772b6fa3644b17c98d72c2fdc446..5fd1911302da902fc393056ed25fdcaf
 +	struct filename *fname;
 +#endif
 +#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
++	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
++#endif
+ 	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
+ 		return -EINVAL;
+ 
+@@ -395,7 +416,17 @@
+ 
+ 	old_cred = override_creds(override_cred);
+ retry:
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
++	fname = getname_flags(filename, lookup_flags, NULL);
++	if (!IS_ERR(fname) && !susfs_is_current_proc_no_su() &&
++	    ksu_su_compat_is_enabled() &&
++	    __ksu_is_allow_uid_for_current(current_uid().val))
++		ksu_handle_faccessat_kernel(&dfd, &fname, &mode, NULL);
++	/* filename_lookup consumes fname, including failure paths. */
++	res = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
++#else
+ 	res = user_path_at(dfd, filename, lookup_flags, &path);
++#endif
+ 	if (res)
+ 		goto out;
+ 
+
+ !defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
 +#endif
  	if (mode & ~S_IRWXO)	/* where's F_OK, X_OK, W_OK, R_OK? */
@@ -2699,49 +2716,10 @@ diff --git a/fs/readdir.c b/fs/readdir.c
  	struct compat_linux_dirent __user *previous;
 @@ -491,6 +585,9 @@
  	compat_ulong_t d_ino;
- 	int reclen = ALIGN(offsetof(struct compat_linux_dirent, d_name) +
- 		namlen + 2, sizeof(compat_long_t));
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	struct inode *inode;
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
- 
- 	buf->error = -EINVAL;	/* only used if we fail.. */
- 	if (reclen > buf->count)
-@@ -500,6 +597,18 @@
- 		buf->error = -EOVERFLOW;
- 		return -EOVERFLOW;
- 	}
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	inode = ilookup(buf->sb, ino);
-+	if (!inode) {
-+		goto orig_flow;
-+	}
-+	if (susfs_is_inode_sus_path(inode)) {
-+		iput(inode);
-+		return 0;
-+	}
-+	iput(inode);
-+orig_flow:
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
- 	dirent = buf->previous;
- 	if (dirent) {
- 		if (signal_pending(current))
-@@ -547,6 +656,9 @@
- 	if (!f.file)
- 		return -EBADF;
- 
-+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-+	buf.sb = file_inode(f.file)->i_sb;
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
- 	error = iterate_dir(f.file, &buf.ctx);
- 	if (error >= 0)
- 		error = buf.error;
-
-diff --git a/fs/stat.c b/fs/stat.c
-index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54ceacb2c0 100644
+ 	int reclen = ALIGN(offsetof(struct compat_linux_diff --git a/fs/stat.c b/fs/stat.c
 --- a/fs/stat.c
 +++ b/fs/stat.c
-@@ -17,9 +17,42 @@
+@@ -17,10 +17,44 @@
  #include <linux/syscalls.h>
  #include <linux/pagemap.h>
  #include <linux/compat.h>
@@ -2752,10 +2730,11 @@ index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54
  #include <linux/uaccess.h>
  #include <asm/unistd.h>
 +#include "internal.h"
-+
+ 
 +#ifdef CONFIG_KSU
 +#ifdef CONFIG_KSU_SUSFS
 +extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);
++extern bool __ksu_is_allow_uid_for_current(uid_t uid);
 +#endif
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +extern int ksu_handle_stat_kernel(int *dfd, struct filename **filename_user, int *flags);
@@ -2781,10 +2760,11 @@ index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54
 +extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
 +#endif
 +#endif
- 
++
  /**
   * generic_fillattr - Fill in the basic attributes from the inode struct
-@@ -77,12 +110,29 @@ int vfs_getattr_nosec(const struct path *path, struct kstat *stat,
+  * @inode: Inode to use as the source
+@@ -77,12 +111,30 @@
  	if (IS_AUTOMOUNT(inode))
  		stat->attributes |= STATX_ATTR_AUTOMOUNT;
  
@@ -2815,7 +2795,7 @@ index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54
  }
  EXPORT_SYMBOL(vfs_getattr_nosec);
  
-@@ -144,6 +194,10 @@ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
+@@ -144,6 +196,10 @@
  	if (f.file) {
  		error = vfs_getattr(&f.file->f_path, stat,
  				    request_mask, query_flags);
@@ -2826,7 +2806,7 @@ index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54
  		fdput(f);
  	}
  	return error;
-@@ -171,6 +225,12 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -171,6 +227,12 @@
  	struct path path;
  	int error = -EINVAL;
  	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
@@ -2839,16 +2819,53 @@ index 298eb77668a766cf9feafa586bba613a6fe19eeb..fc7b7b4b148e190b227f4638f8a56c54
  
  	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
  		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
-@@ -184,7 +244,16 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
+@@ -184,7 +246,17 @@
  		lookup_flags |= LOOKUP_EMPTY;
  
  retry:
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) && !defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
 +	fname = getname_flags(filename, lookup_flags, NULL);
 +	if (!IS_ERR(fname) && !susfs_is_current_proc_no_su() &&
-+	    ksu_su_compat_is_enabled())
++	    ksu_su_compat_is_enabled() &&
++	    __ksu_is_allow_uid_for_current(current_uid().val))
 +		ksu_handle_stat_kernel(&dfd, &fname, &flags);
 +	/* filename_lookup consumes fname, including failure paths. */
++	error = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
++#else
+ 	error = user_path_at(dfd, filename, lookup_flags, &path);
++#endif
+ 	if (error)
+ 		goto out;
+ 
+@@ -378,7 +450,12 @@
+ 
+ 	if (!error)
+ 		error = cp_new_stat(&stat, statbuf);
++#if defined(CONFIG_KSU) && \
++    !defined(CONFIG_KSU_KPROBES_KSUD) && \
++    !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++	if (!error)
++		ksu_handle_newfstat_ret(&fd, &statbuf);
++#endif
+-
+ 	return error;
+ }
+ #endif
+@@ -482,6 +559,12 @@
+ 
+ 	if (!error)
+ 		error = cp_new_stat64(&stat, statbuf);
++#if defined(CONFIG_KSU) && \
++    !defined(CONFIG_KSU_KPROBES_KSUD) && \
++    !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
++	if (!error)
++		ksu_handle_fstat64_ret(&fd, &statbuf);
++#endif
+ 
+ 	return error;
+ }
+
+lure paths. */
 +	error = filename_lookup(dfd, fname, lookup_flags, &path, NULL);
 +#else
  	error = user_path_at(dfd, filename, lookup_flags, &path);
