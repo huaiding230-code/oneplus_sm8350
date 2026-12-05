@@ -1,0 +1,35 @@
+OnePlus 9 Pro / LineageOS 24.0 / Linux 5.4
+5.10 SUSFS 50patch priority merge report
+
+Inputs
+- 5.10 source: the user-provided susfs4ksu-gki-android12-5.10(2).zip, kernel_patches/50_add_susfs_in_gki-android12-5.10.patch
+- 5.4 source patch: huaiding230-code/oneplus_sm8350, lineage-24.0, lemonadep.kernel.patch
+- 5.4 base source: LineageOS/android_kernel_oneplus_sm8350, lineage-24.0
+
+Merge rules
+1. Match the 5.10 patch against the clean 5.4 files using exact -U3 context first.
+2. Apply only 5.10 hunks whose complete old context matches the 5.4 source.
+3. Add current 5.4 patch edits that do not overlap the selected 5.10 edits.
+4. Remove duplicate additions. Where the same code region conflicts, keep the 5.10 implementation.
+5. Keep 5.4-only paths/features.
+6. Exclude fs/proc/bootconfig.c because that file is absent from this 5.4 tree.
+7. The 5.10 security/selinux/status.c path is not used; its corresponding 5.4 code is in security/selinux/ss/status.c and the existing 5.4 patch's matching adaptation is retained.
+
+Results
+- 5.10 patch files: 27.
+- 5.10 fs/proc/bootconfig.c: excluded.
+- 5.10 security/selinux/status.c: mapped conceptually to the existing 5.4 ss/status.c patch hunk; no wrong-path file created.
+- 5.10 hunks checked after exclusions: 132.
+- 5.10 hunks applied with exact -U3 context: 83.
+- 5.10 hunks not directly applicable to the 5.4 source context: 49.
+- Existing 5.4 patch hunks: 164; all matched the clean 5.4 base.
+- Duplicate/overlapping current-patch change groups removed or merged: 22.
+- True conflict groups resolved in favor of 5.10: 1 (fs/proc/fd.c). The 5.10 implementation already contains the SUS_KSTAT spoofing and SUS_MOUNT non-sus mount-id handling plus original-flow fallback.
+- Final patch files: 44.
+- Final patch size: 266,789 bytes.
+- The generated unified diff was reconstructed and re-applied against the corresponding fetched 5.4 source files: all 44 file diffs passed this reconstruction check.
+
+Important validation limit
+This is NOT a kernel compile result. No full local kernel worktree/toolchain was available in this session, so git apply --check on a complete checkout, make prepare/scripts/full kernel compilation, and device boot testing have not been performed. The 49 non-applicable 5.10 hunks are patch-context/API differences, not reported compiler errors. Compile errors must be taken from the actual build log after running this patch.
+
+The original lemonadep.kernel.patch and lineage-24.0 branch were not modified. This branch only adds the new merged patch and this report.
