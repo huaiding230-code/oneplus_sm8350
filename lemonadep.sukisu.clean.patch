@@ -189,7 +189,7 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..918ba7ece4d72cac6b3c7b32d30d4e9f
  static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
  {
  	if (!new || !old)
-@@ -13,24 +31,21 @@ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const st
+@@ -13,26 +31,23 @@ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const st
  	if (IS_ENABLED(CONFIG_KSU_DEBUG))
  		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
  
@@ -226,6 +226,8 @@ index bd55641801950eb45bdbb238f390c04c002a12a0..918ba7ece4d72cac6b3c7b32d30d4e9f
 -	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
 -	return;
  }
+ 
+ #ifdef CONFIG_KSU_SUSFS
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e102d1ee6a 100644
 --- a/kernel/policy/app_profile.c
