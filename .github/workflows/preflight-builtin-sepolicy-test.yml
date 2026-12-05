@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: builtin-fcb07b4-preflight-${{ github.ref }}
+  group: builtin-ff3502-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   preflight:
-    name: 检查 fcb07b4 两个清理补丁
+    name: 检查 ff3502 两个纯 SukiSU 补丁
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -42,10 +42,10 @@ jobs:
           fetch-depth: 1
 
       # 3. 检查补丁文件和测试构建基线
-      - name: "3. 检查补丁与 fcb07b4 基线"
+      - name: "3. 检查补丁与 ff3502 基线"
         run: |
           set -euo pipefail
-          EXPECTED=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
+          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
           TEST="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.sepolicy-test.yml"
           test -s "$GITHUB_WORKSPACE/lemonadep.kernel.clean.patch"
           test -s "$GITHUB_WORKSPACE/lemonadep.sukisu.clean.patch"
@@ -65,15 +65,13 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
           git diff --check
-          test -f fs/susfs.c
-          test -f include/linux/susfs.h
           echo "KERNEL_PATCH=PASS"
 
-      # 5. 拉取准确的 SukiSU fcb07b4 源码
-      - name: "5. 拉取 SukiSU fcb07b4"
+      # 5. 拉取准确的 SukiSU ff3502 源码
+      - name: "5. 拉取 SukiSU ff3502"
         run: |
           set -euo pipefail
-          EXPECTED=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
+          EXPECTED=ff3502fd4ad705c78b13a3cbbd162fa474bcc4d
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           git init -q "$KSU"
           git -C "$KSU" fetch --quiet --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
@@ -89,7 +87,7 @@ jobs:
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           cd "$KSU"
           if ! patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"; then
-            echo "=== fcb07b4 sucompat.c lines 185-275 ==="
+            echo "=== ff3502 sucompat.c lines 185-275 ==="
             sed -n '185,275p' kernel/feature/sucompat.c
             exit 1
           fi
@@ -112,4 +110,4 @@ jobs:
 
       # 8. 预检结果
       - name: "8. 预检结果"
-        run: echo "fcb07b4 源码、两个清理补丁和 Kbuild 接入全部通过预检。"
+        run: echo "ff3502 源码、两个清理补丁和 Kbuild 接入全部通过预检。"
