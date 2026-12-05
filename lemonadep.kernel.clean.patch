@@ -348,11 +348,10 @@ diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
 diff --git a/kernel/seccomp.c b/kernel/seccomp.c
 --- a/kernel/seccomp.c
 +++ b/kernel/seccomp.c
-@@ -348,8 +348,24 @@
+@@ -348,6 +348,22 @@
  	return false;
  }
  #endif /* SECCOMP_ARCH_NATIVE */
- 
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
 +void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
 +			     bool compat)
@@ -372,9 +371,6 @@ diff --git a/kernel/seccomp.c b/kernel/seccomp.c
  
  /**
   * seccomp_run_filters - evaluates all seccomp filters against @sd
-  * @sd: optional seccomp data to be passed to seccomp
-
-
 diff --git a/kernel/reboot.c b/kernel/reboot.c
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
