@@ -51,7 +51,6 @@ jobs:
           set -euo pipefail
           cd kernel_source
           curl --retry 5 --retry-all-errors --retry-delay 5 -fL "https://raw.githubusercontent.com/maxsteeel/nomount/v2.3.1/kernel/setup.sh" | bash -s v2.3.1
-          echo "CONFIG_NOMOUNT=y" >> arch/arm64/configs/vendor/lahaina-qgki_defconfig
 
       # 7. 接入 SukiSU 35104 d8aafb
       - name: "7. Integrate SukiSU 35104 d8aafb"
@@ -95,6 +94,7 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
+          CONFIG_NOMOUNT=y
           EOF
 
           MAKE_ARGS=(
