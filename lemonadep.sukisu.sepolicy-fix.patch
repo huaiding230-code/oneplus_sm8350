@@ -1,6 +1,6 @@
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 修复补丁
-# 本文件保留原 lemonadep.sukisu.patch 的全部改动，并增加 fcb07b4 sepolicy 内存安全修复。
-# 测试工作流基线：fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d。
+# 本文件保留原 lemonadep.sukisu.patch 的完整改动，并增加 fcb07b4 SELinux 策略内存安全修复。
+# 测试基线：fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d。
 # SukiSU 基线：d8aafb76eeef070dad2dc39161ddf922545fce90。
 # 用途：应用到上述固定 SukiSU 源码树；与 lemonadep.kernel.patch 配套使用。
 #
@@ -252,9 +252,29 @@ index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e1
  
 
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+index d171463335ae1823a93588fd05d14ce0f1969899..e401e6060c0ec8e08523de5ac007ad2764c791f2 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
-@@ -737,9 +737,137 @@
+@@ -345,9 +345,15 @@ static bool add_rule_raw(struct policydb *db, struct type_datum *src, struct typ
+ 		}
+ 
+ #ifdef CONFIG_KSU_SUSFS
+-		// track the allowed bits before inversion, SUSFS evades avc log
+-		// spoofing based on this per type/class bitmap
+-		susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);
++		{
++			struct type_datum *ksu_domain_type =
++				symtab_search(&db->p_types, "ksu");
++			/* Record KSU's allow rules only; do not rewind third-party rules. */
++			if (effect == AVTAB_ALLOWED && ksu_domain_type &&
++			    src->value == ksu_domain_type->value)
++				susfs_add_sus_avd_allowed_by_type(src->value, tgt->value,
++							  cls->value, node->datum.u.data);
++		}
+ #endif // CONFIG_KSU_SUSFS
+ 
+ 		if (invert) {
+@@ -737,9 +737,120 @@
  #define ksu_kvrealloc(p, new_size, old_size) ksu_kvrealloc_compat(p, old_size, new_size, GFP_KERNEL)
  #endif
  
@@ -279,7 +299,6 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 +		pr_warn("Type %s already exists\n", type_name);
 +		return true;
 +	}
-+
 +	if (db->p_types.nprim == (u32)~0U)
 +		return false;
 +	value = db->p_types.nprim + 1;
@@ -297,36 +316,24 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 +	key = kstrdup(type_name, GFP_KERNEL);
 +	if (!key)
 +		goto out;
-+
 +	type->primary = 1;
 +	type->value = value;
 +	type->attribute = attr;
 +
-+	new_type_attr_map_array = kvcalloc(value,
-+					   sizeof(*new_type_attr_map_array),
-+					   GFP_KERNEL);
-+	new_type_val_to_struct = kvcalloc(value,
-+					  sizeof(*new_type_val_to_struct),
-+					  GFP_KERNEL);
-+	new_val_to_name_types = kvcalloc(value,
-+					 sizeof(*new_val_to_name_types),
-+					 GFP_KERNEL);
-+	if (!new_type_attr_map_array || !new_type_val_to_struct ||
-+	    !new_val_to_name_types)
++	new_type_attr_map_array = kvcalloc(value, sizeof(*new_type_attr_map_array), GFP_KERNEL);
++	new_type_val_to_struct = kvcalloc(value, sizeof(*new_type_val_to_struct), GFP_KERNEL);
++	new_val_to_name_types = kvcalloc(value, sizeof(*new_val_to_name_types), GFP_KERNEL);
++	if (!new_type_attr_map_array || !new_type_val_to_struct || !new_val_to_name_types)
 +		goto out;
 +
 +	if (db->p_types.nprim) {
-+		memcpy(new_type_attr_map_array, db->type_attr_map_array,
-+		       sizeof(*new_type_attr_map_array) * db->p_types.nprim);
-+		memcpy(new_type_val_to_struct, db->type_val_to_struct,
-+		       sizeof(*new_type_val_to_struct) * db->p_types.nprim);
-+		memcpy(new_val_to_name_types, db->sym_val_to_name[SYM_TYPES],
-+		       sizeof(*new_val_to_name_types) * db->p_types.nprim);
++		memcpy(new_type_attr_map_array, db->type_attr_map_array, sizeof(*new_type_attr_map_array) * db->p_types.nprim);
++		memcpy(new_type_val_to_struct, db->type_val_to_struct, sizeof(*new_type_val_to_struct) * db->p_types.nprim);
++		memcpy(new_val_to_name_types, db->sym_val_to_name[SYM_TYPES], sizeof(*new_val_to_name_types) * db->p_types.nprim);
 +	}
 +
 +	ebitmap_init(&new_type_attr_map_array[value - 1]);
-+	ret = ebitmap_set_bit(&new_type_attr_map_array[value - 1],
-+			      value - 1, 1);
++	ret = ebitmap_set_bit(&new_type_attr_map_array[value - 1], value - 1, 1);
 +	if (ret)
 +		goto out_new_bitmap;
 +
@@ -335,8 +342,7 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 +			ret = -EINVAL;
 +			goto rollback_roles;
 +		}
-+		ret = ebitmap_set_bit(&db->role_val_to_struct[i]->types,
-+				      value - 1, 1);
++		ret = ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);
 +		if (ret)
 +			goto rollback_roles;
 +		roles_added++;
@@ -352,14 +358,12 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 +	old_type_attr_map_array = db->type_attr_map_array;
 +	old_type_val_to_struct = db->type_val_to_struct;
 +	old_val_to_name_types = db->sym_val_to_name[SYM_TYPES];
-+
 +	new_type_val_to_struct[value - 1] = type;
 +	new_val_to_name_types[value - 1] = key;
 +	db->type_attr_map_array = new_type_attr_map_array;
 +	db->type_val_to_struct = new_type_val_to_struct;
 +	db->sym_val_to_name[SYM_TYPES] = new_val_to_name_types;
 +	db->p_types.nprim = value;
-+
 +	kvfree(old_type_attr_map_array);
 +	kvfree(old_type_val_to_struct);
 +	kvfree(old_val_to_name_types);
@@ -368,8 +372,7 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 +rollback_roles:
 +	while (roles_added > 0) {
 +		roles_added--;
-+		ebitmap_set_bit(&db->role_val_to_struct[roles_added]->types,
-+				value - 1, 0);
++		ebitmap_set_bit(&db->role_val_to_struct[roles_added]->types, value - 1, 0);
 +	}
 +out_new_bitmap:
 +	ebitmap_destroy(&new_type_attr_map_array[value - 1]);
@@ -392,7 +395,7 @@ diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
  	struct type_datum *type = symtab_search(&db->p_types, type_name);
  	if (type) {
  		pr_warn("Type %s already exists\n", type_name);
-@@ -1026,6 +1154,7 @@
+@@ -1026,6 +1137,7 @@
  	}
  	return true;
  #endif
@@ -590,10 +593,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
-@@ -32,93 +32,88 @@
- }
- 
- 
+@@ -35,0 +35,8 @@
 +#define KSU_CHECK_POLICY_RULE(rule) \
 +	do { \
 +		if (!(rule)) { \
@@ -602,37 +602,32 @@ diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 +		} \
 +	} while (0)
 +
- static int apply_kernelsu_rules_fn(void *ptr)
- {
- 	struct policydb *db = (struct policydb *)ptr;
- 
+@@ -39,15 +47,9 @@
 -	ksu_type(db, KERNEL_SU_DOMAIN, "domain");
 -	ksu_permissive(db, KERNEL_SU_DOMAIN);
 -	ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
 -	ksu_typeattribute(db, KERNEL_SU_DOMAIN, "netdomain");
 -	ksu_typeattribute(db, KERNEL_SU_DOMAIN, "bluetoothdomain");
+-
+-	// Create unconstrained file type
+-	ksu_type(db, KERNEL_SU_FILE, "file_type");
+-	ksu_typeattribute(db, KERNEL_SU_FILE, "mlstrustedobject");
+-	ksu_allow(db, "domain", KERNEL_SU_FILE, ALL, ALL);
+-
+-	// allow all!
+-	ksu_allow(db, KERNEL_SU_DOMAIN, ALL, ALL, ALL);
+-
+-	// allow us do any ioctl
 +	KSU_CHECK_POLICY_RULE(ksu_type(db, KERNEL_SU_DOMAIN, "domain"));
 +	KSU_CHECK_POLICY_RULE(ksu_permissive(db, KERNEL_SU_DOMAIN));
 +	KSU_CHECK_POLICY_RULE(ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject"));
 +	KSU_CHECK_POLICY_RULE(ksu_typeattribute(db, KERNEL_SU_DOMAIN, "netdomain"));
 +	KSU_CHECK_POLICY_RULE(ksu_typeattribute(db, KERNEL_SU_DOMAIN, "bluetoothdomain"));
- 
--	// Create unconstrained file type
--	ksu_type(db, KERNEL_SU_FILE, "file_type");
--	ksu_typeattribute(db, KERNEL_SU_FILE, "mlstrustedobject");
--	ksu_allow(db, "domain", KERNEL_SU_FILE, ALL, ALL);
-+	/* 创建不受约束的文件类型。 */
 +	KSU_CHECK_POLICY_RULE(ksu_type(db, KERNEL_SU_FILE, "file_type"));
 +	KSU_CHECK_POLICY_RULE(ksu_typeattribute(db, KERNEL_SU_FILE, "mlstrustedobject"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_FILE, ALL, ALL));
- 
--	// allow all!
--	ksu_allow(db, KERNEL_SU_DOMAIN, ALL, ALL, ALL);
-+	/* KSU 域规则。 */
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, KERNEL_SU_DOMAIN, ALL, ALL, ALL));
- 
--	// allow us do any ioctl
- 	if (db->policyvers >= POLICYDB_VERSION_XPERMS_IOCTL) {
+@@ -55,4 +57,4 @@
 -		ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "blk_file", ALL);
 -		ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "fifo_file", ALL);
 -		ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "chr_file", ALL);
@@ -641,8 +636,8 @@ diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 +		KSU_CHECK_POLICY_RULE(ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "fifo_file", ALL));
 +		KSU_CHECK_POLICY_RULE(ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "chr_file", ALL));
 +		KSU_CHECK_POLICY_RULE(ksu_allowxperm(db, KERNEL_SU_DOMAIN, ALL, "file", ALL));
- 	}
- 
+@@ -60,59 +62,36 @@
+-
 -	// our ksud triggered by init
 -	ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL);
 -
@@ -664,104 +659,89 @@ diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 -	ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "read");
 -	ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "open");
 -	ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "getattr");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", "adb_data_file", "file", ALL));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", "adb_data_file", "dir", ALL));
- 
+-
 -	// dumpsys, send fd
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fd", "use");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "write");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "read");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "open");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "getattr");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "dir", "search"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "dir", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "file", "open"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "file", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "process", "getattr"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "process", "sigchld"));
- 
+-
 -	// use memfd created by su domain
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "execute");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "getattr");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "map");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "read");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "write");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "dir", "search"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "open"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "getattr"));
- 
+-
 -	// bootctl
 -	ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "dir", "search");
 -	ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "read");
 -	ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "open");
 -	ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "process", "getattr");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fd", "use"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "write"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "open"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "getattr"));
- 
+-
 -	// Allow all binder transactions
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL);
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "execute"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "getattr"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "map"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "write"));
- 
+-
 -	// Let logd get root process attr
 -	ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "process", "getattr");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "dir", "search"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "read"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "open"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "process", "getattr"));
- 
+-
 -	// Allow system server kill su process
 -	ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
 -	ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "process", "getattr"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid"));
-+	KSU_CHECK_POLICY_RULE(ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill"));
- 
+-
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "read");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "write");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "connectto");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "getopt");
 -	ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "getattr");
+-
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", "adb_data_file", "file", ALL));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "init", "adb_data_file", "dir", ALL));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "dir", "search"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "dir", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "file", "open"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "file", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "servicemanager", KERNEL_SU_DOMAIN, "process", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "process", "sigchld"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "dir", "search"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "open"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "file", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fd", "use"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "write"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "open"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "fifo_file", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "execute"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "map"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "memfd_file", "write"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "dir", "search"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "read"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "file", "open"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "hwservicemanager", KERNEL_SU_DOMAIN, "process", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "binder", ALL));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "logd", KERNEL_SU_DOMAIN, "process", "getattr"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid"));
++	KSU_CHECK_POLICY_RULE(ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "read"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "write"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "connectto"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "getopt"));
 +	KSU_CHECK_POLICY_RULE(ksu_allow(db, "domain", KERNEL_SU_DOMAIN, "unix_stream_socket", "getattr"));
- 
- 	return 0;
- }
- 
+@@ -121,0 +100,1 @@
 +#undef KSU_CHECK_POLICY_RULE
-+
- #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
- 
- 
-@@ -457,7 +452,11 @@
- 	}
- 	db = &pol->policydb;
- 
+@@ -460,1 +440,5 @@
 -	apply_kernelsu_rules_fn((void *)db);
 +	if (apply_kernelsu_rules_fn((void *)db)) {
 +		pr_err("sepolicy: failed to apply KSU rules\n");
 +		ksu_destroy_sepolicy(pol);
 +		goto out_unlock;
 +	}
- 
- 	pol->latest_granting = old_pol->latest_granting + 1;
- 	rcu_assign_pointer(selinux_state.policy, pol);
-@@ -483,7 +482,14 @@
- 		return;
- 	}
- 
+@@ -486,1 +470,8 @@
 -	apply_kernelsu_rules_fn(next);
 +	ret = apply_kernelsu_rules_fn(next);
 +	if (ret) {
@@ -771,14 +751,5 @@ diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 +		mutex_unlock(&ksu_policy_mutex);
 +		return;
 +	}
- 
- 	ret = ksu_policy_publish(next, orig_len, 8U * 1024U * 1024U);
- 	if (ret)
-@@ -916,6 +922,7 @@
- 		if (ret < 0) {
- 			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n",
- 			       cmd_index, header.cmd, header.subcmd);
+@@ -919,0 +910,1 @@
 +			return ret;
- 		} else {
- 			success++;
- 			ksu_add_shit_to_list(header.cmd, args);
