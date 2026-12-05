@@ -48,6 +48,7 @@ jobs:
       # 6. 集成 NoMount v2.3.1
       - name: "6. Integrate NoMount v2.3.1"
         run: |
+          set -euo pipefail
           cd kernel_source
           curl --retry 5 --retry-all-errors --retry-delay 5 -fL "https://raw.githubusercontent.com/maxsteeel/nomount/v2.3.1/kernel/setup.sh" | bash -s v2.3.1
           echo "CONFIG_NOMOUNT=y" >> arch/arm64/configs/vendor/lahaina-qgki_defconfig
