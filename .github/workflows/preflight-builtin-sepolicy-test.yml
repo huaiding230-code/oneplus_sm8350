@@ -88,7 +88,11 @@ jobs:
           PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.clean.patch"
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           cd "$KSU"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          if ! patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"; then
+            echo "=== fcb07b4 sucompat.c lines 185-275 ==="
+            sed -n '185,275p' kernel/feature/sucompat.c
+            exit 1
+          fi
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
           git diff --check
           echo "SUKISU_PATCH=PASS"
