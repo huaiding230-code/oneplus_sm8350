@@ -52,7 +52,7 @@ jobs:
         run: |
           EXPECTED=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-          PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"
+          PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.sepolicy-fix.patch"
 
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
