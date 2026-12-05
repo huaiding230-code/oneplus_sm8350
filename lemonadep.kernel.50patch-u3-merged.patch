@@ -1711,7 +1711,7 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
  
  #include "inotify/inotify.h"
  #include "fdinfo.h"
-@@ -22,16 +25,36 @@
+@@ -22,6 +25,15 @@
  
  #if defined(CONFIG_INOTIFY_USER) || defined(CONFIG_FANOTIFY)
  
@@ -1724,140 +1724,151 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
 +extern void susfs_sus_kstat_spoof_inotify_fdinfo(unsigned long *out_target_ino, dev_t *out_target_dev);
 +#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 +
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
  static void show_fdinfo(struct seq_file *m, struct file *f,
  			void (*show)(struct seq_file *m,
-+				     struct fsnotify_mark *mark,
-+					 struct file *file))
-+#else
-+static void show_fdinfo(struct seq_file *m, struct file *f,
-+			void (*show)(struct seq_file *m,
  				     struct fsnotify_mark *mark))
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- {
- 	struct fsnotify_group *group = f->private_data;
- 	struct fsnotify_mark *mark;
- 
- 	mutex_lock(&group->mark_mutex);
- 	list_for_each_entry(mark, &group->marks_list, g_list) {
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+		show(m, mark, f);
-+#else
- 		show(m, mark);
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- 		if (seq_has_overflowed(m))
- 			break;
- 	}
-@@ -73,7 +96,11 @@
+@@ -73,6 +85,113 @@
  
  #ifdef CONFIG_INOTIFY_USER
  
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+static void inotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark, struct file *file)
++/*
++ * The 5.4 fsnotify fdinfo callback ABI is (seq_file, fsnotify_mark).
++ * Keep that ABI intact. SUS_MOUNT needs the owning file, so handle that
++ * special case in inotify_show_fdinfo(), where the file is already available.
++ */
++static bool inotify_fdinfo_sus_kstat(struct seq_file *m, struct fsnotify_mark *mark)
++{
++#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++	struct inotify_inode_mark *inode_mark;
++	struct inode *inode;
++	bool is_fuse = false;
++
++	if (!susfs_is_current_app_uid() ||
++	    mark->connector->type != FSNOTIFY_OBJ_TYPE_INODE)
++		return false;
++
++	inode_mark = container_of(mark, struct inotify_inode_mark, fsn_mark);
++	inode = igrab(fsnotify_conn_inode(mark->connector));
++	if (!inode)
++		return false;
++
++	if (susfs_is_inode_sus_kstat(inode, &is_fuse)) {
++		unsigned long ino = inode->i_ino;
++		dev_t dev = inode->i_sb->s_dev;
++
++		susfs_sus_kstat_spoof_inotify_fdinfo(&ino, &dev);
++		seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
++			   inode_mark->wd, ino, dev,
++			   inotify_mark_user_mask(mark));
++		show_mark_fhandle(m, inode);
++		seq_putc(m, '\\n');
++		iput(inode);
++		return true;
++	}
++
++	iput(inode);
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
++	return false;
++}
++
++static bool inotify_fdinfo_sus_mount(struct seq_file *m,
++				     struct fsnotify_mark *mark,
++				     struct file *file)
++{
++#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++	struct inotify_inode_mark *inode_mark;
++	struct inode *inode;
++	struct mount *mnt;
++	struct path path;
++	char *pathname;
++	char *dpath;
++
++	if (!susfs_is_current_proc_umounted() ||
++	    mark->connector->type != FSNOTIFY_OBJ_TYPE_INODE)
++		return false;
++
++	inode_mark = container_of(mark, struct inotify_inode_mark, fsn_mark);
++	inode = igrab(fsnotify_conn_inode(mark->connector));
++	if (!inode)
++		return false;
++
++	mnt = real_mount(file->f_path.mnt);
++	if (mnt->mnt_id < DEFAULT_KSU_MNT_ID) {
++		iput(inode);
++		return false;
++	}
++
++	pathname = kmalloc(PAGE_SIZE, GFP_KERNEL);
++	if (!pathname) {
++		iput(inode);
++		return false;
++	}
++
++	dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
++	if (!dpath)
++		goto out_kfree;
++
++	if (kern_path(dpath, 0, &path))
++		goto out_kfree;
++
++	if (!d_backing_inode(path.dentry))
++		goto out_path_put;
++
++	seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
++		   inode_mark->wd, d_backing_inode(path.dentry)->i_ino,
++		   d_backing_inode(path.dentry)->i_sb->s_dev,
++		   inotify_mark_user_mask(mark));
++	show_mark_fhandle(m, d_backing_inode(path.dentry));
++	seq_putc(m, '\\n');
++	path_put(&path);
++	kfree(pathname);
++	iput(inode);
++	return true;
++
++out_path_put:
++	path_put(&path);
++out_kfree:
++	kfree(pathname);
++	iput(inode);
 +#else
++	(void)m;
++	(void)mark;
++	(void)file;
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
++	return false;
++}
++
  static void inotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark)
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
  {
  	struct inotify_inode_mark *inode_mark;
- 	struct inode *inode;
-@@ -84,6 +111,63 @@
- 	inode_mark = container_of(mark, struct inotify_inode_mark, fsn_mark);
- 	inode = igrab(fsnotify_conn_inode(mark->connector));
- 	if (inode) {
-+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
-+		if (susfs_is_current_app_uid()) {
-+			bool is_fuse = false;
-+			if (susfs_is_inode_sus_kstat(inode, &is_fuse)) {
-+				unsigned long ino = inode->i_ino;
-+				dev_t dev = inode->i_sb->s_dev;
-+				susfs_sus_kstat_spoof_inotify_fdinfo(&ino, &dev);
-+				seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
-+						inode_mark->wd, ino, dev,
-+						inotify_mark_user_mask(mark));
-+				show_mark_fhandle(m, inode);
-+				seq_putc(m, '\n');
-+				iput(inode);
-+				return;
-+			}
-+		}
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
-+
-+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+		if (likely(susfs_is_current_proc_umounted())) {
-+			struct mount *mnt = real_mount(file->f_path.mnt);
-+			if (mnt->mnt_id >= DEFAULT_KSU_MNT_ID) {
-+				struct path path;
-+				char *pathname = kmalloc(PAGE_SIZE, GFP_KERNEL);
-+				char *dpath;
-+				if (!pathname) {
-+					goto orig_flow;
-+				}
-+				dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
-+				if (!dpath) {
-+					goto out_kfree;
-+				}
-+				if (kern_path(dpath, 0, &path)) {
-+					goto out_kfree;
-+				}
-+				if (!d_backing_inode(path.dentry)) {
-+					goto out_path_put;
-+				}
-+				seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
-+						inode_mark->wd, d_backing_inode(path.dentry)->i_ino, d_backing_inode(path.dentry)->i_sb->s_dev,
-+						inotify_mark_user_mask(mark));
-+				show_mark_fhandle(m, d_backing_inode(path.dentry));
-+				seq_putc(m, '\n');
-+				path_put(&path);
-+				kfree(pathname);
-+				iput(inode);
-+				return;
-+out_path_put:
-+				path_put(&path);
-+out_kfree:
-+				kfree(pathname);
-+			}
-+		}
-+orig_flow:
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+
-+
- 		seq_printf(m, "inotify wd:%x ino:%lx sdev:%x mask:%x ignored_mask:0 ",
+@@ -88,14 +207,25 @@
  			   inode_mark->wd, inode->i_ino, inode->i_sb->s_dev,
  			   inotify_mark_user_mask(mark));
-@@ -102,7 +186,11 @@
- 
- #ifdef CONFIG_FANOTIFY
- 
-+#if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
-+static void fanotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark, struct file *)
-+#else
- static void fanotify_fdinfo(struct seq_file *m, struct fsnotify_mark *mark)
-+#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MOUNT) || defined(CONFIG_KSU_SUSFS_SUS_KSTAT)
- {
- 	unsigned int mflags = 0;
- 	struct inode *inode;
-@@ -122,9 +210,20 @@
+ 		show_mark_fhandle(m, inode);
++		seq_putc(m, '\\n');
+-		seq_putc(m, '\n');
  		iput(inode);
- 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_VFSMOUNT) {
- 		struct mount *mnt = fsnotify_conn_mount(mark->connector);
-+		int mnt_id = mnt->mnt_id;
+ 	}
+ }
  
-+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-+		/* Do not expose a SUSFS-hidden mount ID through fanotify fdinfo. */
-+		if (susfs_is_current_proc_umounted()) {
-+			mnt_id = susfs_get_non_sus_mnt_id_from_mnt(mnt);
-+			/* No visible ancestor means this mount mark must stay hidden. */
-+			if (mnt_id < 0)
-+				return;
-+		}
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+ void inotify_show_fdinfo(struct seq_file *m, struct file *f)
+ {
++	struct fsnotify_group *group = f->private_data;
++	struct fsnotify_mark *mark;
 +
- 		seq_printf(m, "fanotify mnt_id:%x mflags:%x mask:%x ignored_mask:%x\n",
-+			   mnt_id, mflags, mark->mask, mark->ignored_mask);
--			   mnt->mnt_id, mflags, mark->mask, mark->ignored_mask);
- 	} else if (mark->connector->type == FSNOTIFY_OBJ_TYPE_SB) {
- 		struct super_block *sb = fsnotify_conn_sb(mark->connector);
++	mutex_lock(&group->mark_mutex);
++	list_for_each_entry(mark, &group->marks_list, g_list) {
++		if (!inotify_fdinfo_sus_kstat(m, mark) &&
++		    !inotify_fdinfo_sus_mount(m, mark, f))
++			inotify_fdinfo(m, mark);
++		if (seq_has_overflowed(m))
++			break;
++	}
++	mutex_unlock(&group->mark_mutex);
+-	show_fdinfo(m, f, inotify_fdinfo);
+ }
  
+ #endif /* CONFIG_INOTIFY_USER */
 diff --git a/fs/open.c b/fs/open.c
 index 3f9f5fda8ebf772b6fa3644b17c98d72c2fdc446..5fd1911302da902fc393056ed25fdcaf1a7dcb15 100644
 --- a/fs/open.c
