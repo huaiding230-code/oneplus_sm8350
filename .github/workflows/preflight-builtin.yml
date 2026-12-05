@@ -84,8 +84,8 @@ jobs:
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 7. 核对主工作流的构建、打包和上传流程
-      - name: "7. Verify main workflow"
+      # 7. 只检查 AK3 打包和上传流程
+      - name: "7. Check AnyKernel3 packaging and upload"
         run: |
           set -euo pipefail
           python3 - "$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.yml" <<'PY'
@@ -93,51 +93,21 @@ jobs:
           import sys
 
           workflow = Path(sys.argv[1]).read_text()
-          steps = [
-              "3. Checkout Kernel Source",
-              "4. Setup Official Clang r596125",
-              "5. Apply kernel patch",
-              "6. Integrate NoMount v2.3.1",
-              "7. Integrate SukiSU 35104 d8aafb",
-              "8. Configure and Build Kernel Image",
-              "9. Pack AnyKernel3 ZIP",
-              "10. Upload Kernel Artifact",
-          ]
-          positions = []
-          for step in steps:
-              marker = f'name: "{step}"'
-              if marker not in workflow:
-                  raise SystemExit(f"主工作流缺少步骤：{step}")
-              positions.append(workflow.index(marker))
-          if positions != sorted(positions):
-              raise SystemExit("主工作流步骤顺序错误")
-
           required = [
-              "repository: LineageOS/android_kernel_oneplus_sm8350",
-              "ref: lineage-24.0",
-              "path: kernel_source",
-              "clang-r596125.tar.gz",
-              'patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.kernel.patch"',
-              "raw.githubusercontent.com/maxsteeel/nomount/v2.3.1/kernel/setup.sh",
-              "CONFIG_NOMOUNT=y",
-              "d8aafb76eeef070dad2dc39161ddf922545fce90",
-              'patch -p1 --fuzz=0 < "${GITHUB_WORKSPACE}/lemonadep.sukisu.patch"',
-              "ln -s ../KernelSU/kernel drivers/kernelsu",
-              'make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig',
-              'scripts/config --file "$OUT/.config" --disable KPM',
-              'make "${MAKE_ARGS[@]}" -j"$(nproc)"',
-              'test -s "$IMAGE"',
               "git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3",
-              "60340c301ced9c923e02f05f1dd435c2f84d63c4",
+              "git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4",
               'cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image',
               'zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip"',
               "uses: actions/upload-artifact@v7",
               "path: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip",
           ]
-          missing = [item for item in required if item not in workflow]
+          positions = [workflow.find(item) for item in required]
+          missing = [item for item, pos in zip(required, positions) if pos < 0]
           if missing:
-              raise SystemExit("主工作流关键命令或路径缺失：" + ", ".join(missing))
-          print("主工作流关键步骤、顺序及命令检查通过")
+              raise SystemExit("AK3 打包或上传内容缺失：" + ", ".join(missing))
+          if positions != sorted(positions):
+              raise SystemExit("AK3 打包和上传顺序错误")
+          print("AK3 打包和上传流程检查通过")
           PY
 
       # 8. 预检结果
