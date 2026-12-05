@@ -87,8 +87,8 @@ jobs:
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           cd "$KSU"
           if ! patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"; then
-            echo "=== ff3502 sucompat.c lines 185-275 ==="
-            sed -n '185,275p' kernel/feature/sucompat.c
+            echo "=== ff3502 kernel/hook/setuid_hook.c lines 1-110 ==="
+            nl -ba kernel/hook/setuid_hook.c | sed -n '1,110p'
             exit 1
           fi
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
