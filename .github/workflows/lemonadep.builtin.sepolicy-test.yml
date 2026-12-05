@@ -39,26 +39,20 @@ jobs:
           curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r1/clang-r596125.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 从新补丁抽取内核段并预检、应用
-      - name: "5. Preflight and apply kernel section"
+      # 5. 预检并应用新的内核补丁
+      - name: "5. Preflight and apply new kernel patch"
         run: |
-          PATCH="${GITHUB_WORKSPACE}/lemonadep.builtin.clean.patch"
-          KERNEL_PATCH="${RUNNER_TEMP}/lemonadep.kernel.patch"
-          awk '/^# BEGIN KERNEL SOURCE PATCH$/{copy=1;next}/^# END KERNEL SOURCE PATCH$/{copy=0}copy' "$PATCH" > "$KERNEL_PATCH"
-          test -s "$KERNEL_PATCH"
+          PATCH="${GITHUB_WORKSPACE}/lemonadep.kernel.clean.patch"
           cd kernel_source
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$KERNEL_PATCH"
-          patch --batch --forward --fuzz=0 -p1 < "$KERNEL_PATCH"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-      # 6. 拉取 fcb07b4 并从新补丁抽取 SukiSU 段、预检和应用
+      # 6. 拉取 fcb07b4 并预检、应用新的 SukiSU 补丁
       - name: "6. Preflight and integrate SukiSU fcb07b4"
         run: |
           EXPECTED=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
-          PATCH="${GITHUB_WORKSPACE}/lemonadep.builtin.clean.patch"
-          SUKISU_PATCH="${RUNNER_TEMP}/lemonadep.sukisu.patch"
-          awk '/^# BEGIN SUKISU PATCH$/{copy=1;next}/^# END SUKISU PATCH$/{copy=0}copy' "$PATCH" > "$SUKISU_PATCH"
-          test -s "$SUKISU_PATCH"
+          PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.clean.patch"
 
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
@@ -66,8 +60,8 @@ jobs:
           test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
 
           cd "$KSU"
-          patch --dry-run --batch --forward --fuzz=0 -p1 < "$SUKISU_PATCH"
-          patch --batch --forward --fuzz=0 -p1 < "$SUKISU_PATCH"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
