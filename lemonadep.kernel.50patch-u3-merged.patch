@@ -2043,7 +2043,6 @@ index 6b634c0a9b6efe9fdd37d4c8be34bad5e3be774d..fd84e50b5dbbf34a7463094da794254c
  	if (seq_has_overflowed(m))
  		goto out;
 diff --git a/fs/proc/task_mmu.c b/fs/proc/task_mmu.c
-index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440ac11c9fcb 100644
 --- a/fs/proc/task_mmu.c
 +++ b/fs/proc/task_mmu.c
 @@ -20,6 +20,9 @@
@@ -2056,7 +2055,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  #include <linux/mm_inline.h>
  #include <linux/ctype.h>
  
-@@ -349,6 +352,14 @@ static void show_vma_header_prefix(struct seq_file *m,
+@@ -349,6 +352,14 @@
  	seq_putc(m, ' ');
  }
  
@@ -2071,7 +2070,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  static void
  show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
  {
-@@ -363,9 +374,36 @@ show_map_vma(struct seq_file *m, struct vm_area_struct *vma)
+@@ -363,9 +374,36 @@
  
  	if (file) {
  		struct inode *inode = file_inode(vma->vm_file);
@@ -2108,7 +2107,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  	}
  
  	start = vma->vm_start;
-@@ -905,6 +943,13 @@ static void show_smap_vma(struct seq_file *m, void *v)
+@@ -905,6 +943,13 @@
  	struct vm_area_struct *vma = v;
  	struct mem_size_stats mss;
  
@@ -2122,19 +2121,19 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  	memset(&mss, 0, sizeof(mss));
  
  	smap_gather_stats(vma, &mss);
-@@ -972,7 +1017,10 @@ static int show_smaps_rollup(struct seq_file *m, void *v)
+@@ -972,7 +1017,10 @@
  	hold_task_mempolicy(priv);
  
  	for (vma = priv->mm->mmap; vma; vma = vma->vm_next) {
--		smap_gather_stats(vma, &mss);
 +#ifdef CONFIG_KSU_SUSFS_SUS_MAP
 +		if (!vma->vm_file || !(SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))))
 +#endif
 +			smap_gather_stats(vma, &mss);
+-		smap_gather_stats(vma, &mss);
  		last_vma_end = vma->vm_end;
  	}
  
-@@ -1401,6 +1449,12 @@ static int pagemap_pte_hole(unsigned long start, unsigned long end,
+@@ -1401,6 +1449,12 @@
  			break;
  
  		/* Addresses in the VMA. */
@@ -2147,7 +2146,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  		if (vma->vm_flags & VM_SOFTDIRTY)
  			pme = make_pme(0, PM_SOFT_DIRTY);
  		for (; addr < min(end, vma->vm_end); addr += PAGE_SIZE) {
-@@ -1461,6 +1515,25 @@ static int pagemap_pmd_range(pmd_t *pmdp, unsigned long addr, unsigned long end,
+@@ -1461,6 +1515,25 @@
  	pte_t *pte, *orig_pte;
  	int err = 0;
  
@@ -2173,7 +2172,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  #ifdef CONFIG_TRANSPARENT_HUGEPAGE
  	ptl = pmd_trans_huge_lock(pmdp, vma);
  	if (ptl) {
-@@ -1556,6 +1629,20 @@ static int pagemap_hugetlb_range(pte_t *ptep, unsigned long hmask,
+@@ -1556,6 +1629,20 @@
  	int err = 0;
  	pte_t pte;
  
@@ -2194,17 +2193,15 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  	if (vma->vm_flags & VM_SOFTDIRTY)
  		flags |= PM_SOFT_DIRTY;
  
-@@ -1680,6 +1767,9 @@ static ssize_t pagemap_read(struct file *file, char __user *buf,
+@@ -1680,7 +1767,6 @@
  	while (count && (start_vaddr < end_vaddr)) {
  		int len;
  		unsigned long end;
-+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
-+		struct vm_area_struct *vma;
-+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
- 
+-
  		pm.pos = 0;
  		end = (start_vaddr + PAGEMAP_WALK_SIZE) & PAGEMAP_WALK_MASK;
-@@ -2108,6 +2198,12 @@ static int show_numa_map(struct seq_file *m, void *v)
+ 		/* overflow ? */
+@@ -2108,6 +2194,12 @@
  	if (!mm)
  		return 0;
  
@@ -2217,6 +2214,7 @@ index d17cce42fe3038068479179d48046f17c9295b44..dd0daef7d56034768d2094fd2723440a
  	/* Ensure we start with an empty set of numa_maps statistics. */
  	memset(md, 0, sizeof(*md));
  
+
 diff --git a/fs/proc_namespace.c b/fs/proc_namespace.c
 index 5b8d065fa83ccb4ccb9d1102a5233eeb1d151c33..bc0637522d2b4e18045cbd35f7fbfb579cb9f27e 100644
 --- a/fs/proc_namespace.c
