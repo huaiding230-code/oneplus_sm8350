@@ -71,7 +71,7 @@ jobs:
       - name: "5. 拉取 SukiSU ff3502"
         run: |
           set -euo pipefail
-          EXPECTED=ff3502fd4ad705c78b13a3cbbd162fa474bcc4d
+          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
           git init -q "$KSU"
           git -C "$KSU" fetch --quiet --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
