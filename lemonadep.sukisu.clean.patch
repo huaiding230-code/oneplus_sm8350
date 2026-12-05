@@ -90,25 +90,6 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..81b2fe64ab58d3d146a557c15e956bcb
  	*filename_user = sh_user_path();
  }
  
-@@ -436,14 +436,14 @@ static __always_inline bool is_su_allowed(const void **ptr_to_check)
- #endif // KSU_CAN_USE_JUMP_LABEL
- #endif
- 
--	// put ret hot on insn pipeline
--	if (likely(ksu_is_seccomp_enabled()))
--		return false;
--
- 	// pass through tagged task from setuid hook
- 	if (test_thread_flag(TIF_KSU_MANAGED))
- 		goto check_ptr;
- 
-+	// 未标记为 KSU 管理的进程继续遵守原有 Seccomp 限制。
-+	if (likely(ksu_is_seccomp_enabled()))
-+		return false;
-+
- #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
- 	if (!ksu_is_allow_uid_for_current(current_uid().val))
- 		return false;
 @@ -602,7 +602,7 @@ static noinline int ksyscall_execve_ksud(const char *fn_name, void ***u_argv, vo
  	if (likely(!is_compat_task())) 
  		goto ksyscall_exec;
@@ -163,71 +144,6 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..81b2fe64ab58d3d146a557c15e956bcb
  	constexpr char sh[16] = SH_PATH;
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
-diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
-index bd55641801950eb45bdbb238f390c04c002a12a0..918ba7ece4d72cac6b3c7b32d30d4e9feefd2444 100644
---- a/kernel/hook/setuid_hook.c
-+++ b/kernel/hook/setuid_hook.c
-@@ -1,3 +1,21 @@
-+/* 仅将 KSU FD 握手所需的 reboot 系统调用加入当前 Seccomp 缓存。 */
-+static inline void ksu_cache_reboot_for_current(void)
-+{
-+	struct seccomp_filter *filter = current->seccomp.filter;
-+
-+	if (current->seccomp.mode != SECCOMP_MODE_FILTER || !filter)
-+		return;
-+
-+	spin_lock_irq(&current->sighand->siglock);
-+#ifdef CONFIG_COMPAT
-+	if (is_compat_task())
-+		ksu_seccomp_allow_cache(filter, SECCOMP_KSU_COMPAT_NR_REBOOT, true);
-+	else
-+#endif
-+		ksu_seccomp_allow_cache(filter, __NR_reboot, false);
-+	spin_unlock_irq(&current->sighand->siglock);
-+}
-+
- static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
- {
- 	if (!new || !old)
-@@ -13,26 +31,23 @@ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const st
- 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
- 		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
- 
--	// we dont have those new fancy things upstream has
--	// lets just do the original thing where we disable seccomp
--	if (unlikely(is_uid_manager(new_uid)))
--		goto install_ksu_fd;
-+	if (unlikely(is_uid_manager(new_uid))) {
-+		ksu_cache_reboot_for_current();
-+		pr_info("install fd for manager: %d\n", new_uid);
-+		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED);
-+		return;
-+	}
- 
--	if (ksu_is_allow_uid_for_current(new_uid))
--		goto kill_seccomp;
-+	if (ksu_is_allow_uid_for_current(new_uid)) {
-+		ksu_cache_reboot_for_current();
-+		set_thread_flag(TIF_KSU_MANAGED);
-+		return;
-+	}
- 
- 	// Handle kernel umount
- 	ksu_handle_umount(new, old);
- 	return;
--
--install_ksu_fd:
--	pr_info("install fd for manager: %d\n", new_uid);
--	ksu_install_fd();
--
--kill_seccomp:
--	disable_seccomp();
--	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
--	return;
- }
- 
- #ifdef CONFIG_KSU_SUSFS
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e102d1ee6a 100644
 --- a/kernel/policy/app_profile.c
@@ -247,45 +163,3 @@ index 4c44cc88121ab6922e38fa495a9353392c69d155..a2e18d383c0c8c79fbc795e381f961e1
  		goto out_abort_creds;
  	}
  
-diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..ecf7b694ba1081b901a47c02c3b91d6abfe5fd71 100644
---- a/kernel/supercall/supercall.c
-+++ b/kernel/supercall/supercall.c
-@@ -7,7 +7,7 @@ struct ksu_driver_context {
- static int anon_ksu_release(struct inode *inode, struct file *filp)
- {
- 	kfree(filp->private_data);
--	pr_info("ksu fd released\n");
-+	pr_info_once("ksu fd released\n");
- 	return 0;
- }
- 
-@@ -55,7 +55,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long
- 	}
- 
- 	fd_install(fd, filp);
--	pr_info("ksu fd installed: %d for pid %d\n", fd, current->pid);
-+	pr_info_once("ksu fd installed: %d for pid %d\n", fd, current->pid);
- 	return fd;
- }
- 
-@@ -179,9 +179,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
- 	void __user *arg4 = (void __user *)*arg;
- 
- 	if (magic2 == KSU_INSTALL_MAGIC2) {
--		int fd = ksu_install_fd();
-+		int fd;
- 
--		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
-+		/* ksud 以 root 启动；后续请求仅允许管理器 UID 发起。 */
-+		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
-+			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
-+					    current_uid().val);
-+			return -EPERM;
-+		}
-+		fd = ksu_install_fd();
-+
-+		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
- 		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
- 			pr_err("install ksu fd reply err\n");
- 			ksu_close_fd(fd);
