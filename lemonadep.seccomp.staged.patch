@@ -1,0 +1,202 @@
+# Seccomp 缓存扩展暂存补丁（当前不应用）
+# 包含内核源码与 SukiSU 两个源码根目录的改动段。
+# 注意：setuid_hook.c 仍存在锁外读取 filter 指针的风险，未经修复和验证不得启用。
+# BEGIN KERNEL SOURCE PATCH
+diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
+--- a/include/linux/seccomp.h
++++ b/include/linux/seccomp.h
+@@ -16,6 +16,11 @@
+ #include <asm/seccomp.h>
+ 
+ struct seccomp_filter;
++
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
++				    bool compat);
++#endif
+ /**
+  * struct seccomp - the state of a seccomp'ed process
+  *
+diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
+--- a/arch/arm64/include/asm/seccomp.h
++++ b/arch/arm64/include/asm/seccomp.h
+@@ -15,6 +15,7 @@
+ #define __NR_seccomp_write_32		__NR_compat_write
+ #define __NR_seccomp_exit_32		__NR_compat_exit
+ #define __NR_seccomp_sigreturn_32	__NR_compat_rt_sigreturn
++#define SECCOMP_KSU_COMPAT_NR_REBOOT	88
+ #endif /* CONFIG_COMPAT */
+ 
+ #include <asm-generic/seccomp.h>
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -348,6 +348,22 @@
+ 	return false;
+ }
+ #endif /* SECCOMP_ARCH_NATIVE */
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
++			     bool compat)
++{
++	if (!filter || nr < 0)
++		return;
++#ifdef SECCOMP_ARCH_NATIVE
++	if (!compat && nr < SECCOMP_ARCH_NATIVE_NR)
++		set_bit(nr, filter->cache.allow_native);
++#ifdef SECCOMP_ARCH_COMPAT
++	else if (compat && nr < SECCOMP_ARCH_COMPAT_NR)
++		set_bit(nr, filter->cache.allow_compat);
++#endif
++#endif
++}
++#endif
+ 
+ /**
+  * seccomp_run_filters - evaluates all seccomp filters against @sd
+
+# END KERNEL SOURCE PATCH
+# BEGIN SUKISU PATCH
+diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -1,3 +1,21 @@
++/* 按当前进程 ABI，只放行 KSU FD 握手所需的 reboot 系统调用。 */
++static inline void ksu_cache_reboot_for_current(void)
++{
++	struct seccomp_filter *filter = current->seccomp.filter;
++
++	if (current->seccomp.mode != SECCOMP_MODE_FILTER || !filter)
++		return;
++
++	spin_lock_irq(&current->sighand->siglock);
++#ifdef CONFIG_COMPAT
++	if (is_compat_task())
++		ksu_seccomp_allow_cache(filter, SECCOMP_KSU_COMPAT_NR_REBOOT, true);
++	else
++#endif
++		ksu_seccomp_allow_cache(filter, __NR_reboot, false);
++	spin_unlock_irq(&current->sighand->siglock);
++}
++
+ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
+ {
+ 	if (!new || !old)
+@@ -13,26 +31,23 @@
+ 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+ 		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
+ 
+-	// we dont have those new fancy things upstream has
+-	// lets just do the original thing where we disable seccomp
+-	if (unlikely(is_uid_manager(new_uid)))
+-		goto install_ksu_fd;
++	if (unlikely(is_uid_manager(new_uid))) {
++		ksu_cache_reboot_for_current();
++		pr_info("install fd for manager: %d\n", new_uid);
++		ksu_install_fd();
++		set_thread_flag(TIF_KSU_MANAGED);
++		return;
++	}
+ 
+-	if (ksu_is_allow_uid_for_current(new_uid))
+-		goto kill_seccomp;
++	if (ksu_is_allow_uid_for_current(new_uid)) {
++		ksu_cache_reboot_for_current();
++		set_thread_flag(TIF_KSU_MANAGED);
++		return;
++	}
+ 
+ 	// Handle kernel umount
+ 	ksu_handle_umount(new, old);
+ 	return;
+-
+-install_ksu_fd:
+-	pr_info("install fd for manager: %d\n", new_uid);
+-	ksu_install_fd();
+-
+-kill_seccomp:
+-	disable_seccomp();
+-	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
+-	return;
+ }
+ 
+ #ifdef CONFIG_KSU_SUSFS
+@@ -67,11 +82,12 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
+ 	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
+-	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
++	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
+ 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
+-		disable_seccomp();
++		ksu_cache_reboot_for_current();
+ 		pr_info("install fd for manager: %d\n", ruid);
+ 		ksu_install_fd();
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+@@ -83,9 +99,10 @@
+ 		goto do_umount;
+ 	}
+ 
+-	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
++	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
+ 	if (ksu_is_allow_uid_for_current(ruid)) {
+-		disable_seccomp();
++		ksu_cache_reboot_for_current();
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+@@ -115,11 +132,12 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
+ 	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
+-	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
++	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
+ 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
+-		disable_seccomp();
++		ksu_cache_reboot_for_current();
+ 		pr_info("install fd for manager: %d\n", ruid);
+ 		ksu_install_fd();
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+@@ -132,9 +150,10 @@
+ 		goto do_susfs_work;
+ 	}
+ 
+-	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
++	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
+ 	if (ksu_is_allow_uid_for_current(ruid)) {
+-		disable_seccomp();
++		ksu_cache_reboot_for_current();
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -436,14 +436,14 @@
+ #endif // KSU_CAN_USE_JUMP_LABEL
+ #endif
+ 
+-	// put ret hot on insn pipeline
+-	if (likely(ksu_is_seccomp_enabled()))
+-		return false;
+-
+ 	// pass through tagged task from setuid hook
+ 	if (test_thread_flag(TIF_KSU_MANAGED))
+ 		goto check_ptr;
+ 
++	// 未标记为 KSU 管理的进程继续遵守原有 Seccomp 限制。
++	if (likely(ksu_is_seccomp_enabled()))
++		return false;
++
+ #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
+ 	if (!ksu_is_allow_uid_for_current(current_uid().val))
+ 		return false;
+# END SUKISU PATCH
