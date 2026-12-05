@@ -94,7 +94,8 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..5ec786b3db62725788df310d88643d1f
 +
  #else /* LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0) */
  
- /*diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
+ /*
+diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 679fe9d3e0e9682961aa04c17772843040f0ca49..77666523e200b002517dfb891628441c9d28a479 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
