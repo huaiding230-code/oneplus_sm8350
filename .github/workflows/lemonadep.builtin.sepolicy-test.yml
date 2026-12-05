@@ -1,4 +1,4 @@
-name: lemonadep.builtin.sepolicy-test.yml
+name: lemonadep.builtin.root-test.yml
 
 on:
   workflow_dispatch:
@@ -39,18 +39,18 @@ jobs:
           curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r1/clang-r596125.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 预检并应用新的内核补丁
-      - name: "5. Preflight and apply new kernel patch"
+      # 5. 预检并应用纯 SukiSU 内核补丁
+      - name: "5. Preflight and apply SukiSU kernel patch"
         run: |
           PATCH="${GITHUB_WORKSPACE}/lemonadep.kernel.clean.patch"
           cd kernel_source
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
 
-      # 6. 拉取 fcb07b4 并预检、应用新的 SukiSU 补丁
-      - name: "6. Preflight and integrate SukiSU fcb07b4"
+      # 6. 拉取指定 SukiSU 上游提交并预检、应用补丁
+      - name: "6. Checkout and integrate SukiSU ff3502"
         run: |
-          EXPECTED=fcb07b4fd4ad705c78b13a3cbbd162fa474bcc4d
+          EXPECTED=ff3502b14d701d4151d8d77caa8360ceca1a1967
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.clean.patch"
 
@@ -67,8 +67,8 @@ jobs:
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 7. 配置并编译内核（KPM 完全关闭）
-      - name: "7. Configure and Build Kernel Image"
+      # 7. 仅启用 KSU root 并编译内核（KPM 完全关闭）
+      - name: "7. Configure and Build SukiSU Root Kernel"
         run: |
           set -euo pipefail
           cd kernel_source
@@ -82,18 +82,6 @@ jobs:
           CONFIG_FANOTIFY=y
           CONFIG_KSU=y
           CONFIG_KSU_FEATURE_ADBROOT=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_INLINE_HOOK=y
-          CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_SECURITY_YAMA=y
           CONFIG_NTFS_FS=y
           EOF
@@ -126,14 +114,14 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU sepolicy test fcb07b4 builtin + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin root ff3502 (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-Lineage-OP9P-fcb07b4-test.zip" * -x README.md '*placeholder'
+          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-root-Kernel-Lineage-OP9P-ff3502-test.zip" * -x README.md '*placeholder'
 
       # 9. 上传构建产物
       - name: "9. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-SUSFS-Kernel-Lineage-OP9P-fcb07b4-test
-          path: SukiSU-SUSFS-Kernel-Lineage-OP9P-fcb07b4-test.zip
+          name: SukiSU-root-Kernel-Lineage-OP9P-ff3502-test
+          path: SukiSU-root-Kernel-Lineage-OP9P-ff3502-test.zip
           archive: false
