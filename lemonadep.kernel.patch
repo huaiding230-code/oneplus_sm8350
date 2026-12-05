@@ -6285,7 +6285,7 @@ index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c
 -		IPA_PM_ERR_RL("client has no callback");
  	}
  	mutex_unlock(&ipa_pm_ctx->client_mutex);
-
+ 
 diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
 --- a/include/linux/seccomp.h
 +++ b/include/linux/seccomp.h
@@ -6342,7 +6342,7 @@ diff --git a/kernel/seccomp.c b/kernel/seccomp.c
 diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
 --- a/security/selinux/ss/services.c
 +++ b/security/selinux/ss/services.c
-@@ -1590,6 +1590,15 @@ int susfs_security_context_str_to_sid(struct selinux_state *state,
+@@ -1590,6 +1590,13 @@ int susfs_security_context_str_to_sid(struct selinux_state *state,
  	return susfs_security_context_to_sid(state, scontext, strlen(scontext),
  					     sid, gfp);
  }
@@ -6354,6 +6354,8 @@ diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
 +	return security_context_to_sid_force(state, scontext, scontext_len, sid);
 +}
  #endif
+ 
+ static int security_context_to_sid_core(struct selinux_state *state,
 
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
 --- a/security/selinux/hooks.c
