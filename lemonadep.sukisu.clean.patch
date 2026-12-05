@@ -40,8 +40,8 @@ index 0a58cf219f6270617977cac0cf5b4c58558876ab..81b2fe64ab58d3d146a557c15e956bcb
  		return -EINVAL;
  	}
  
--    pr_info("ksu_handle_execveat_sucompat: su->ksud!\n");
-+    pr_info_once("ksu_handle_execveat_sucompat: su->ksud!\n");
+-	pr_info("ksu_handle_execveat_sucompat: su->ksud!\n");
++	pr_info_once("ksu_handle_execveat_sucompat: su->ksud!\n");
  
  #ifdef CONFIG_KSU_FEATURE_SULOG
  	ksu_sulog_emit(KSU_SULOG_EVENT_SUCOMPAT, NULL, 0, GFP_KERNEL);
