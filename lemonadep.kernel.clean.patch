@@ -237,9 +237,7 @@ diff --git a/fs/exec.c b/fs/exec.c
 diff --git a/fs/open.c b/fs/open.c
 --- a/fs/open.c
 +++ b/fs/open.c
-@@ -33,7 +33,11 @@
- #include <linux/dnotify.h>
- #include <linux/compat.h>
+@@ -35,6 +35,10 @@
  
  #include "internal.h"
  
@@ -249,6 +247,7 @@ diff --git a/fs/open.c b/fs/open.c
 +
  int do_truncate(struct dentry *dentry, loff_t length, unsigned int time_attrs,
  	struct file *filp)
+ {
 @@ -335,6 +339,10 @@ long do_faccessat(int dfd, const char __user *filename, int mode)
  	int res;
  	unsigned int lookup_flags = LOOKUP_FOLLOW;
@@ -349,10 +348,11 @@ diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
 diff --git a/kernel/seccomp.c b/kernel/seccomp.c
 --- a/kernel/seccomp.c
 +++ b/kernel/seccomp.c
-@@ -348,7 +348,23 @@ static inline bool seccomp_cache_check_allow(const struct seccomp_filter *sfilter,
+@@ -348,8 +348,24 @@
  	return false;
  }
  #endif /* SECCOMP_ARCH_NATIVE */
+ 
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
 +void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
 +			     bool compat)
@@ -372,11 +372,14 @@ diff --git a/kernel/seccomp.c b/kernel/seccomp.c
  
  /**
   * seccomp_run_filters - evaluates all seccomp filters against @sd
- 
+  * @sd: optional seccomp data to be passed to seccomp
+
+
 diff --git a/kernel/reboot.c b/kernel/reboot.c
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
-@@ -18,5 +18,9 @@
+@@ -17,6 +17,10 @@
+ #include <linux/syscalls.h>
  #include <linux/syscore_ops.h>
  #include <linux/uaccess.h>
  
@@ -386,7 +389,7 @@ diff --git a/kernel/reboot.c b/kernel/reboot.c
 +
  /*
   * this indicates whether you can reboot with ctrl-alt-del: the default is yes
-@@ -317,4 +321,10 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+@@ -317,6 +317,12 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
  	char buffer[256];
  	int ret = 0;
  
@@ -397,6 +400,8 @@ diff --git a/kernel/reboot.c b/kernel/reboot.c
 +		return ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
 +#endif
  	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;
 diff --git a/net/core/dev.c b/net/core/dev.c
 index e777337a0c064e2f74ed62359c9a949183f35644..ef94b036aa07d1e93a54fac33edd67563d041100 100644
 --- a/net/core/dev.c
@@ -577,7 +582,7 @@ diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c b/techpac
 index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c0353648b 100644
 --- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
 +++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
-@@ -444,7 +444,5 @@ static void activate_work_func(struct work_struct *work)
+@@ -444,8 +444,6 @@
  	if (client->callback) {
  		client->callback(client->callback_params,
  			IPA_PM_CLIENT_ACTIVATED);
@@ -585,4 +590,4 @@ index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c
 -		IPA_PM_ERR_RL("client has no callback");
  	}
  	mutex_unlock(&ipa_pm_ctx->client_mutex);
-
+ 
