@@ -77,9 +77,13 @@ jobs:
           IMAGE="$OUT/arch/arm64/boot/Image"
 
           cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_RPS=y
           CONFIG_SECCOMP_FILTER=y
+          CONFIG_FANOTIFY=y
           CONFIG_KSU=y
           CONFIG_KSU_FEATURE_ADBROOT=y
+          CONFIG_SECURITY_YAMA=y
+          CONFIG_NTFS_FS=y
           EOF
 
           MAKE_ARGS=(
