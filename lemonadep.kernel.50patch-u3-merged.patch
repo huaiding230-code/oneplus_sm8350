@@ -1761,7 +1761,7 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
 +			   inode_mark->wd, ino, dev,
 +			   inotify_mark_user_mask(mark));
 +		show_mark_fhandle(m, inode);
-+		seq_putc(m, '\\n');
++		seq_putc(m, '\n');
 +		iput(inode);
 +		return true;
 +	}
@@ -1819,7 +1819,7 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
 +		   d_backing_inode(path.dentry)->i_sb->s_dev,
 +		   inotify_mark_user_mask(mark));
 +	show_mark_fhandle(m, d_backing_inode(path.dentry));
-+	seq_putc(m, '\\n');
++	seq_putc(m, '\n');
 +	path_put(&path);
 +	kfree(pathname);
 +	iput(inode);
@@ -1845,7 +1845,7 @@ diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
  			   inode_mark->wd, inode->i_ino, inode->i_sb->s_dev,
  			   inotify_mark_user_mask(mark));
  		show_mark_fhandle(m, inode);
-+		seq_putc(m, '\\n');
++		seq_putc(m, '\n');
 -		seq_putc(m, '\n');
  		iput(inode);
  	}
