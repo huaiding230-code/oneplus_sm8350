@@ -1,7 +1,25 @@
-# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核适配补丁
-# 仅保留 KernelSU/SUSFS 接入、SUSFS 功能集成及 5.4/编译兼容所需代码。
-# GLINK/QRTR 唤醒调整、zRAM 压缩器、IPA 日志及 Seccomp 缓存扩展不属于本主补丁。
-# Seccomp 缓存代码另存 lemonadep.seccomp.staged.patch，当前工作流不应用。
+# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁
+# 基线：LineageOS/android_kernel_oneplus_sm8350，lineage-24.0。
+# 用途：对干净的目标内核源码应用一次；随后再应用对应的 SukiSU 补丁。
+#
+# 本文件包含的改动：
+# 1. 接入内置 KernelSU：加入 drivers/kernelsu 的 Kbuild/Makefile 接入，并连接 KSU 所需的内核调用入口。
+# 2. 集成 SUSFS 核心：新增 fs/susfs.c、include/linux/susfs.h 和 susfs_def.h，并把规则接入 Linux 5.4 的 VFS、dcache、namei、readdir、procfs 等路径。
+# 3. SUS_PATH：支持按路径隐藏目录/文件，并在目录项、路径查找和 dcache 查询中执行隐藏判断。
+# 4. SUS_MOUNT：隐藏指定挂载及其挂载 ID，并处理 /proc 挂载列表、mountinfo、fdinfo 等可见信息。
+# 5. SUS_MAP：过滤指定文件的内存映射信息，覆盖 maps、map_files、pagemap 及相关远程内存检查路径。
+# 6. SUS_KSTAT：伪装指定文件的 stat/statfs、设备号、inode 等属性，并同步处理 proc fdinfo、映射信息和 inotify 信息。
+# 7. OPEN_REDIRECT：在 Linux 5.4 的 VFS 打开、临时文件、O_PATH、readlink 和 proc 映射显示路径中接入重定向/伪装处理。
+# 8. UID 与进程过滤：加入 SUSFS 优先级 UID 过滤，并将规则接入 ioprio_get/ioprio_set 及相关优先级查询路径。
+# 9. SELinux 隐藏与伪装：接入 KSU 域识别、策略/状态信息处理、AVC 日志伪装，以及只针对 KSU 规则的相关处理接口。
+# 10. 系统信息伪装：支持 uname、/proc/cmdline 的伪装，并支持隐藏 KSU/SUSFS 相关符号。
+# 12. KSU 内核辅助钩子：接入 execveat、faccessat/stat、read、reboot、input event 等所需处理入口。
+# 13. Seccomp：在现有 action_cache 上增加 KSU 专用允许缓存接口，区分 ARM64 原生与 ARM32 compat 的 reboot 系统调用，仅服务于 KSU FD 握手；不关闭整个 Seccomp，也不强制改变过滤模式。
+# 14. 待机唤醒策略：调整 QRTR 的 Sensor、Modem、ADSP 服务唤醒判定；细化 GLINK 消息/通道的唤醒条件，避免指定完成通知和 PMIC 日志数据帧单独唤醒 AP。
+# 15. 其他内核改动：zRAM 默认压缩算法改为 LZ4 并选择 CRYPTO_LZ4；保留 IPA 所需的 eMBMS 接口声明及构建脚本配套调整。
+#
+# 说明：本注释按补丁实际改动范围归纳；是否启用各 SUSFS 子功能仍取决于 defconfig/运行时配置。
+# KPM 的关闭由 builtin 构建工作流完成，不在本补丁中启用 KPM。
 diff --git a/block/ioprio.c b/block/ioprio.c
 index d70980d85c551cc72a01a78f1c60547dd6266280..41183828f9976612275112b6a174de0a3fd5e7a1 100644
 --- a/block/ioprio.c
@@ -59,6 +77,31 @@ index aaef17cc651287afb4b51fca89829b2efa743365..daaf7f137479e7833174f3bb31be870c
  obj-$(CONFIG_COUNTER)		+= counter/
 +
 +obj-$(CONFIG_KSU) += kernelsu/
+diff --git a/drivers/block/zram/Kconfig b/drivers/block/zram/Kconfig
+index fe7a4b7d30cfe3076d4e8fffbfee51d290366720..7459db10de8f88748b24119a3642711c2d57c33b 100644
+--- a/drivers/block/zram/Kconfig
++++ b/drivers/block/zram/Kconfig
+@@ -3,6 +3,7 @@ config ZRAM
+ 	tristate "Compressed RAM block device support"
+ 	depends on BLOCK && SYSFS && ZSMALLOC && CRYPTO
+ 	select CRYPTO_LZO
++	select CRYPTO_LZ4
+ 	help
+ 	  Creates virtual block devices called /dev/zramX (X = 0, 1, ...).
+ 	  Pages written to these disks are compressed and stored in memory
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index 656fadddb35bec4797a88feebe44b46fd8217af8..01386ad7a83e8c35c7df2a43b098473a082870a4 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -41,7 +41,7 @@ static DEFINE_IDR(zram_index_idr);
+ static DEFINE_MUTEX(zram_index_mutex);
+ 
+ static int zram_major;
+-static const char *default_compressor = "lzo-rle";
++static const char *default_compressor = "lz4";
+ 
+ /* Module params (documentation at end) */
+ static unsigned int num_devices = 1;
 diff --git a/drivers/input/input.c b/drivers/input/input.c
 index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e8dd44d7f 100644
 --- a/drivers/input/input.c
@@ -86,6 +129,175 @@ index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e
  		input_handle_event(dev, type, code, value);
  		spin_unlock_irqrestore(&dev->event_lock, flags);
  	}
+diff --git a/drivers/rpmsg/qcom_glink_native.c b/drivers/rpmsg/qcom_glink_native.c
+index 8e25fb7aa9387740421006f6809ea484c9d0c58f..3d29619a98fd30108447b36472b152ef54ad0a71 100644
+--- a/drivers/rpmsg/qcom_glink_native.c
++++ b/drivers/rpmsg/qcom_glink_native.c
+@@ -57,8 +57,6 @@ do {									     \
+ #define RPM_GLINK_CID_MAX	65536
+ 
+ static int should_wake;
+-int glink_resume_pkt;
+-EXPORT_SYMBOL(glink_resume_pkt);
+ 
+ struct glink_msg {
+ 	__le16 cmd;
+@@ -1288,30 +1286,92 @@ static irqreturn_t qcom_glink_native_intr(int irq, void *data)
+ {
+ 	struct qcom_glink *glink = data;
+ 	struct glink_msg msg;
++	struct glink_channel *channel;
+ 	unsigned int param1;
+ 	unsigned int param2;
+ 	unsigned int avail;
+ 	unsigned int cmd;
++	bool channel_is_ipcrtr;
++	bool channel_is_pmic_logs;
++	bool channel_resolved;
++	bool current_requires_wake;
++	bool wake_for_other = false;
+ 	int ret = 0;
+ 
+-	if (should_wake) {
+-		pr_info("%s: %d triggered %s\n", __func__, irq, glink->irqname);
+-		glink_resume_pkt = true;
+-		pm_system_wakeup();
+-	}
+-	/* To wakeup any blocking writers */
+-	wake_up_all(&glink->tx_avail_notify);
+-
+ 	for (;;) {
+ 		avail = qcom_glink_rx_avail(glink);
+-		if (avail < sizeof(msg))
++		if (avail < sizeof(msg)) {
++			/* A partial header is a normal wait for more FIFO data. */
++			if (avail)
++				ret = -EAGAIN;
+ 			break;
++		}
+ 
+ 		qcom_glink_rx_peak(glink, &msg, 0, sizeof(msg));
+ 
+ 		cmd = le16_to_cpu(msg.cmd);
+ 		param1 = le16_to_cpu(msg.param1);
+ 		param2 = le32_to_cpu(msg.param2);
++		channel = NULL;
++		channel_is_ipcrtr = false;
++		channel_is_pmic_logs = false;
++		channel_resolved = false;
++
++		/*
++		 * IPCRTR packets are filtered by QRTR's service-level policy.
++		 * Classify every GLINK command that carries a channel ID, not
++		 * only TX_DATA, so IPCRTR flow-control/close traffic cannot
++		 * bypass that policy. READ_NOTIF is transport bookkeeping and
++		 * carries no channel or application payload.
++		 */
++		if (should_wake) {
++			switch (cmd) {
++			case GLINK_CMD_TX_DATA:
++			case GLINK_CMD_TX_DATA_CONT:
++			case GLINK_CMD_CLOSE:
++			case GLINK_CMD_RX_INTENT_REQ:
++			case GLINK_CMD_INTENT:
++			case GLINK_CMD_RX_DONE:
++			case GLINK_CMD_RX_DONE_W_REUSE:
++			case GLINK_CMD_RX_INTENT_REQ_ACK:
++			case GLINK_CMD_SIGNALS:
++				channel = qcom_glink_channel_ref_get(glink, true,
++							       param1);
++				break;
++			case GLINK_CMD_CLOSE_ACK:
++			case GLINK_CMD_OPEN_ACK:
++				channel = qcom_glink_channel_ref_get(glink, false,
++							       param1);
++				break;
++			case GLINK_CMD_READ_NOTIF:
++				channel_is_ipcrtr = true;
++				break;
++			default:
++				break;
++			}
++		}
++
++		if (channel) {
++			channel_resolved = true;
++			channel_is_ipcrtr = channel->name &&
++				!strcmp(channel->name, "IPCRTR");
++			channel_is_pmic_logs = channel->name &&
++				!strcmp(channel->name, "PMIC_LOGS_ADSP_APPS");
++			qcom_glink_channel_ref_put(channel);
++		}
++		current_requires_wake = !channel_is_ipcrtr;
++
++		/* Intent completion is bookkeeping; debug-log payloads are non-critical. */
++		if (channel_resolved &&
++		    (cmd == GLINK_CMD_RX_DONE ||
++		     cmd == GLINK_CMD_RX_DONE_W_REUSE)) {
++			current_requires_wake = false;
++		} else if (channel_resolved &&
++			   (cmd == GLINK_CMD_TX_DATA ||
++			    cmd == GLINK_CMD_TX_DATA_CONT) &&
++			   channel_is_pmic_logs) {
++			current_requires_wake = false;
++		}
+ 
+ 		switch (cmd) {
+ 		case GLINK_CMD_VERSION:
+@@ -1335,7 +1395,8 @@ static irqreturn_t qcom_glink_native_intr(int irq, void *data)
+ 			break;
+ 		case GLINK_CMD_READ_NOTIF:
+ 			qcom_glink_rx_advance(glink, ALIGN(sizeof(msg), 8));
+-
++			/* TX FIFO space is released by this peer read notification. */
++			wake_up_all(&glink->tx_avail_notify);
+ 			mbox_send_message(glink->mbox_chan, NULL);
+ 			mbox_client_txdone(glink->mbox_chan, 0);
+ 			break;
+@@ -1364,13 +1425,29 @@ static irqreturn_t qcom_glink_native_intr(int irq, void *data)
+ 			break;
+ 		}
+ 
+-		if (ret)
++		if (ret) {
++			/* -EAGAIN is a normal incomplete FIFO fragment. */
++			if (ret != -EAGAIN && current_requires_wake)
++				wake_for_other = true;
+ 			break;
++		}
++
++		/* Only a fully handled non-IPCRTR message needs a system wake. */
++		if (current_requires_wake)
++			wake_for_other = true;
++	}
++
++	/*
++	 * Do not abort suspend for an empty/partial RX FIFO, IPCRTR
++	 * bookkeeping, or IPCRTR payloads that QRTR will classify. Keep wakeup
++	 * for complete non-IPCRTR messages and other protocol errors.
++	 */
++	if (should_wake && (wake_for_other || (ret && ret != -EAGAIN))) {
++		pm_system_wakeup();
+ 	}
+ 
+ 	return IRQ_HANDLED;
+ }
+-
+ /* Locally initiated rpmsg_create_ept */
+ static struct glink_channel *qcom_glink_create_local(struct qcom_glink *glink,
+ 						     const char *name)
+diff --git a/drivers/rpmsg/qcom_glink_native.h b/drivers/rpmsg/qcom_glink_native.h
+index 07ef522ea8708549a5d629a35515759529f16c80..7a83d7bfe15365e2ae918dabb5767d09ac0da4b4 100644
+--- a/drivers/rpmsg/qcom_glink_native.h
++++ b/drivers/rpmsg/qcom_glink_native.h
+@@ -28,7 +28,6 @@ struct qcom_glink_pipe {
+ 
+ struct qcom_glink;
+ extern const struct dev_pm_ops glink_native_pm_ops;
+-extern int glink_resume_pkt;
+ 
+ struct qcom_glink *qcom_glink_native_probe(struct device *dev,
+ 					   unsigned long features,
 diff --git a/fs/Makefile b/fs/Makefile
 index 1c949ac25dbb6c92b271bbb5b3b683f9a73b8f58..b3282ad992823f9ee0fd30e43042a5b40b8c6c77 100644
 --- a/fs/Makefile
@@ -140,26 +352,37 @@ diff --git a/fs/exec.c b/fs/exec.c
 index 28c9a81c021877354a2733e7de2f62bb2eefb588..6dd14cca0e26bea51d1d3663288e8bf5407fe55a 100644
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -73,6 +73,10 @@
+@@ -73,6 +73,11 @@
  
  #include <trace/events/sched.h>
  
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
 +extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
++extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
 +#endif
 +
  int suid_dumpable = 0;
  
  static LIST_HEAD(formats);
-@@ -1912,7 +1916,11 @@ static int do_execveat_common(int fd, struct filename *filename,
+@@ -1912,7 +1917,20 @@ static int do_execveat_common(int fd, struct filename *filename,
  			      struct user_arg_ptr envp,
  			      int flags)
  {
+-	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
++	int retval;
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++	int ksu_sucompat_ret = -EINVAL;
++
 +	if (!IS_ERR_OR_NULL(filename))
-+		(void)ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
++		ksu_sucompat_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 +#endif
- 	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
++	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
++#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++	if (ksu_sucompat_ret == 0)
++		(void)ksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,
++						       &flags, &retval);
++#endif
++	return retval;
  }
  
  int do_execve_file(struct file *file, void *__argv, void *__envp)
@@ -5537,6 +5760,133 @@ index e777337a0c064e2f74ed62359c9a949183f35644..ef94b036aa07d1e93a54fac33edd6756
  EXPORT_SYMBOL(embms_tm_multicast_recv);
  
  void process_embms_receive_skb(struct sk_buff *skb)
+diff --git a/net/qrtr/qrtr.c b/net/qrtr/qrtr.c
+index 19b323e1ce26ac1c98690dcb1ba8561177e6ed57..67041365060d62f488ce1e49445fe43ce5207826 100644
+--- a/net/qrtr/qrtr.c
++++ b/net/qrtr/qrtr.c
+@@ -41,9 +41,6 @@
+ 
+ #define AID_VENDOR_QRTR	KGIDT_INIT(2906)
+ 
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-extern bool glink_resume_pkt;
+-#endif
+ extern unsigned int qrtr_get_service_id(unsigned int node_id,
+ 					unsigned int port_id);
+ /**
+@@ -280,22 +277,6 @@ static void qrtr_log_tx_msg(struct qrtr_node *node, struct qrtr_hdr_v1 *hdr,
+ 	}
+ }
+ 
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-static void qrtr_log_resume_pkt(struct qrtr_cb *cb, u64 pl_buf)
+-{
+-	unsigned int service_id;
+-
+-	if (glink_resume_pkt) {
+-		glink_resume_pkt = false;
+-		service_id = qrtr_get_service_id(cb->src_node, cb->src_port);
+-		pr_info("[QRTR RESUME PKT]:src[0x%x:0x%x] dst[0x%x:0x%x] [%08x %08x]: service[0x%x]\n",
+-			cb->src_node, cb->src_port,
+-			cb->dst_node, cb->dst_port,
+-			(unsigned int)pl_buf, (unsigned int)(pl_buf >> 32),
+-			service_id);
+-	}
+-}
+-#endif
+ 
+ static void qrtr_log_rx_msg(struct qrtr_node *node, struct sk_buff *skb)
+ {
+@@ -315,9 +296,6 @@ static void qrtr_log_rx_msg(struct qrtr_node *node, struct sk_buff *skb)
+ 			  skb->len, cb->confirm_rx, cb->src_node, cb->src_port,
+ 			  cb->dst_node, cb->dst_port,
+ 			  (unsigned int)pl_buf, (unsigned int)(pl_buf >> 32));
+-#if defined(CONFIG_RPMSG_QCOM_GLINK_NATIVE)
+-		qrtr_log_resume_pkt(cb, pl_buf);
+-#endif
+ 	} else {
+ 		skb_copy_bits(skb, 0, &pkt, sizeof(pkt));
+ 		if (cb->type == QRTR_TYPE_NEW_SERVER ||
+@@ -926,13 +904,48 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
+ 	}
+ 
+ 	qrtr_log_rx_msg(node, skb);
++	/*
++	 * Apply the wake policy before local delivery or forwarding:
++	 * - Sensor node 9 never wakes, including QRTR control packets.
++	 * - Modem node 0 wakes only for WMS/SMS and VOICE data.
++	 * - ADSP node 5 retains its existing no-wake service list for data.
++	 */
++	if (node->nid == 9) {
++		wake = false;
++	} else if (node->nid == 0) {
++		if (cb->type == QRTR_TYPE_DATA) {
++			svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
++			switch (svc_id) {
++			case 0x05: /* QMI WMS: SMS. */
++			case 0x09: /* QMI VOICE: call control. */
++				break;
++			default:
++				wake = false;
++				break;
++			}
++		} else {
++			/* Service discovery and other modem control traffic is housekeeping. */
++			wake = false;
++		}
++	} else if (node->nid == 5 && cb->type == QRTR_TYPE_DATA) {
++		svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
++		if (svc_id > 0) {
++			for (i = 0; i < node->no_wake_svc.size; i++) {
++				if (svc_id == node->no_wake_svc.arr[i]) {
++					wake = false;
++					break;
++				}
++			}
++		}
++	}
+ 	/* All control packets and non-local destined data packets should be
+ 	 * queued to the worker for forwarding handling.
+ 	 */
+ 	if (cb->type != QRTR_TYPE_DATA || cb->dst_node != qrtr_local_nid) {
+ 		skb_queue_tail(&node->rx_queue, skb);
+ 		kthread_queue_work(&node->kworker, &node->read_data);
+-		pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
++		if (wake)
++			pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
+ 	} else {
+ 		ipc = qrtr_port_lookup(cb->dst_port);
+ 		if (!ipc) {
+@@ -940,18 +953,6 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
+ 			return -ENODEV;
+ 		}
+ 
+-		if (node->nid == 5) {
+-			svc_id = qrtr_get_service_id(cb->src_node, cb->src_port);
+-			if (svc_id > 0) {
+-				for (i = 0; i < node->no_wake_svc.size; i++) {
+-					if (svc_id == node->no_wake_svc.arr[i]) {
+-						wake = false;
+-						break;
+-					}
+-				}
+-			}
+-		}
+-
+ 		if (sock_queue_rcv_skb(&ipc->sk, skb))
+ 			goto err;
+ 
+@@ -959,8 +960,8 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
+ 		 * Force wakeup for all packets except for sensors and blacklisted services
+ 		 * from adsp side
+ 		 */
+-		if ((node->nid != 9 && node->nid != 5) ||
+-		    (node->nid == 5 && wake))
++		if ((node->nid != 9 && node->nid != 5 && node->nid != 0) ||
++		    ((node->nid == 5 || node->nid == 0) && wake))
+ 			pm_wakeup_ws_event(node->ws, qrtr_wakeup_ms, true);
+ 
+ 		qrtr_port_put(ipc);
 diff --git a/scripts/Makefile.build b/scripts/Makefile.build
 index 273b6e8b32d9451fa11d601db605ab0acc1e7cb2..f744d114b1ea3d3f850b5a22f56133f5f04abeba 100644
 --- a/scripts/Makefile.build
@@ -5923,3 +6273,69 @@ index 3c554a442467d1f09cf27103b63ae316f9ce38ea..131be7e3d0ea7468243b7564408b7a38
  		status->sequence++;
  		smp_wmb();
  
+diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
+index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c0353648b 100644
+--- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
++++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_pm.c
+@@ -444,8 +444,6 @@ static void activate_work_func(struct work_struct *work)
+ 	if (client->callback) {
+ 		client->callback(client->callback_params,
+ 			IPA_PM_CLIENT_ACTIVATED);
+-	} else {
+-		IPA_PM_ERR_RL("client has no callback");
+ 	}
+ 	mutex_unlock(&ipa_pm_ctx->client_mutex);
+
+diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
+--- a/include/linux/seccomp.h
++++ b/include/linux/seccomp.h
+@@ -16,6 +16,11 @@
+ #include <asm/seccomp.h>
+ 
+ struct seccomp_filter;
++
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
++				    bool compat);
++#endif
+ /**
+  * struct seccomp - the state of a seccomp'ed process
+  *
+diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
+--- a/arch/arm64/include/asm/seccomp.h
++++ b/arch/arm64/include/asm/seccomp.h
+@@ -15,6 +15,7 @@
+ #define __NR_seccomp_write_32		__NR_compat_write
+ #define __NR_seccomp_exit_32		__NR_compat_exit
+ #define __NR_seccomp_sigreturn_32	__NR_compat_rt_sigreturn
++#define SECCOMP_KSU_COMPAT_NR_REBOOT	88
+ #endif /* CONFIG_COMPAT */
+ 
+ #include <asm-generic/seccomp.h>
+diff --git a/kernel/seccomp.c b/kernel/seccomp.c
+--- a/kernel/seccomp.c
++++ b/kernel/seccomp.c
+@@ -348,6 +348,22 @@
+ 	return false;
+ }
+ #endif /* SECCOMP_ARCH_NATIVE */
++#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
++void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
++			     bool compat)
++{
++	if (!filter || nr < 0)
++		return;
++#ifdef SECCOMP_ARCH_NATIVE
++	if (!compat && nr < SECCOMP_ARCH_NATIVE_NR)
++		set_bit(nr, filter->cache.allow_native);
++#ifdef SECCOMP_ARCH_COMPAT
++	else if (compat && nr < SECCOMP_ARCH_COMPAT_NR)
++		set_bit(nr, filter->cache.allow_compat);
++#endif
++#endif
++}
++#endif
+ 
+ /**
+  * seccomp_run_filters - evaluates all seccomp filters against @sd
+
