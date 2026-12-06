@@ -12,7 +12,7 @@
 # 7. OPEN_REDIRECT：在 Linux 5.4 的 VFS 打开、临时文件、O_PATH、readlink 和 proc 映射显示路径中接入重定向/伪装处理。
 # 8. UID 与进程过滤：加入 SUSFS 优先级 UID 过滤，并将规则接入 ioprio_get/ioprio_set 及相关优先级查询路径。
 # 9. SELinux 隐藏与伪装：接入 KSU 域识别、策略/状态信息处理、AVC 日志伪装，以及只针对 KSU 规则的相关处理接口。
-# 10. 系统信息伪装：支持 uname、/proc/cmdline 的伪装；KSU/SUSFS 符号改由 scripts/kallsyms.c 在构建阶段剔除，并由 scripts/link-vmlinux.sh 按配置启用。
+# 10. 系统信息伪装：支持 uname、/proc/cmdline 的伪装，并支持隐藏 KSU/SUSFS 相关符号。
 # 12. KSU 内核辅助钩子：接入 execveat、faccessat/stat、read、reboot、input event 等所需处理入口。
 # 13. Seccomp：在现有 action_cache 上增加 KSU 专用允许缓存接口，区分 ARM64 原生与 ARM32 compat 的 reboot 系统调用，仅服务于 KSU FD 握手；不关闭整个 Seccomp，也不强制改变过滤模式。
 # 14. 待机唤醒策略：调整 QRTR 的 Sensor、Modem、ADSP 服务唤醒判定；细化 GLINK 消息/通道的唤醒条件，避免指定完成通知和 PMIC 日志数据帧单独唤醒 AP。
@@ -5563,6 +5563,38 @@ index 0000000000000000000000000000000000000000..34417965baa7ec7b98176b5138c27010
 +#define SUSFS_IS_INODE_OPEN_REDIRECT(inode) \
 +        (inode && inode->i_mapping && unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &inode->i_mapping->flags)) && susfs_is_current_proc_umounted_app())
 +#endif // #ifndef KSU_SUSFS_DEF_H
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873b28ebc0e 100644
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -18,6 +18,10 @@
+ #include <linux/syscore_ops.h>
+ #include <linux/uaccess.h>
+ 
++#ifdef CONFIG_KSU
++extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
++#endif
++
+ /*
+  * this indicates whether you can reboot with ctrl-alt-del: the default is yes
+  */
+@@ -317,6 +321,16 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	char buffer[256];
+ 	int ret = 0;
+ 
++#ifdef CONFIG_KSU
++	/* SukiSU's documented descriptor handshake, not a reboot request. */
++	if ((unsigned int)magic1 == 0xDEADBEEF &&
++	    ((unsigned int)magic2 == 0xCAFEBABE
++#ifdef CONFIG_KSU_SUSFS
++	     || (unsigned int)magic2 == 0xFAFAFAFA
++#endif
++	    ))
++		return ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++#endif
+ 	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;
 diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 --- a/scripts/kallsyms.c
 +++ b/scripts/kallsyms.c
@@ -5574,19 +5606,14 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
  
  static int token_profit[0x10000];
  
-@@ -72,7 +73,7 @@
- static void usage(void)
- {
- 	fprintf(stderr, "Usage: kallsyms [--all-symbols] "
--			"[--base-relative] < in.map > out.S\n");
-+			"[--base-relative] [--ksu-susfs-symbol-hide] < in.map > out.S\n");
- 	exit(1);
- }
+@@ -224,8 +225,536 @@
+ 		NULL };
  
-@@ -226,6 +227,537 @@
  	int i;
++	const char * const *p;
  	char *sym_name = (char *)s->sym + 1;
  
++	/* KernelSU / susfs symbols, removed during kallsyms generation. */
 +	static const char * const ksu_susfs_prefixes[] = {
 +		"__initcall__kmod_kernelsu__355_187_kernelsu_init6",
 +		"__kcfi_typeid_allowed_for_su",
@@ -6023,10 +6050,8 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 +		"susfs_add_sus_type",
 +		"susfs_add_sus_type._rs",
 +		"susfs_alloc_non_unshare_ksu_vfsmnt",
-+		"susfs_bootconfig_fake_list",
 +		"susfs_enable_log",
 +		"susfs_extra_works",
-+		"susfs_fake_bootconfig_value",
 +		"susfs_fake_cmdline_or_bootconfig_seqlock",
 +		"susfs_fake_qstr_name",
 +		"susfs_get_current_sid",
@@ -6109,19 +6134,16 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 +		"susfs_bootconfig_fake_list",
 +		NULL
 +	};
-+	const char * const *p;
 +
-+	/* 上游列表中的 g 是精确符号名，不能按单字符前缀过滤所有 g* 符号。 */
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
-+			if (!strcmp(*p, "g") ? !strcmp(sym_name, *p) :
-+			    !strncmp(sym_name, *p, strlen(*p)))
++			if (!strncmp(sym_name, *p, strlen(*p)))
 +				return 0;
 +
  	/* if --all-symbols is not specified, then symbols outside the text
  	 * and inittext sections are discarded */
  	if (!all_symbols) {
-@@ -751,6 +1283,8 @@
+@@ -751,6 +1280,8 @@
  				absolute_percpu = 1;
  			else if (strcmp(argv[i], "--base-relative") == 0)
  				base_relative = 1;
@@ -6130,7 +6152,6 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
  			else
  				usage();
  		}
-
 diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
 --- a/scripts/link-vmlinux.sh
 +++ b/scripts/link-vmlinux.sh
@@ -6145,38 +6166,6 @@ diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
  	if [ -n "${CONFIG_KALLSYMS_ABSOLUTE_PERCPU}" ]; then
  		kallsymopt="${kallsymopt} --absolute-percpu"
  	fi
-diff --git a/kernel/reboot.c b/kernel/reboot.c
-index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873b28ebc0e 100644
---- a/kernel/reboot.c
-+++ b/kernel/reboot.c
-@@ -18,6 +18,10 @@
- #include <linux/syscore_ops.h>
- #include <linux/uaccess.h>
- 
-+#ifdef CONFIG_KSU
-+extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
-+#endif
-+
- /*
-  * this indicates whether you can reboot with ctrl-alt-del: the default is yes
-  */
-@@ -317,6 +321,16 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
- 	char buffer[256];
- 	int ret = 0;
- 
-+#ifdef CONFIG_KSU
-+	/* SukiSU's documented descriptor handshake, not a reboot request. */
-+	if ((unsigned int)magic1 == 0xDEADBEEF &&
-+	    ((unsigned int)magic2 == 0xCAFEBABE
-+#ifdef CONFIG_KSU_SUSFS
-+	     || (unsigned int)magic2 == 0xFAFAFAFA
-+#endif
-+	    ))
-+		return ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
-+#endif
- 	/* We only trust the superuser with rebooting the system. */
- 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
- 		return -EPERM;
 diff --git a/kernel/sys.c b/kernel/sys.c
 index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc35074efb 100644
 --- a/kernel/sys.c
