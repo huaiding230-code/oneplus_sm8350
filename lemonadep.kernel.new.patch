@@ -5735,7 +5735,7 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
  /*
   * this indicates whether you can reboot with ctrl-alt-del: the default is yes
   */
-@@ -317,6 +321,16 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+@@ -317,6 +321,21 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
  	char buffer[256];
  	int ret = 0;
  
@@ -5746,9 +5746,14 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
 +#ifdef CONFIG_KSU_SUSFS
 +	     || (unsigned int)magic2 == 0xFAFAFAFA
 +#endif
-+	    ))
-+		return ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++	    )) {
++		ret = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++		if (ret)
++			goto orig_flow;
++		return ret;
++	}
 +#endif
++orig_flow:
  	/* We only trust the superuser with rebooting the system. */
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
@@ -6364,16 +6369,17 @@ index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc
  			user = find_user(uid);
  			if (!user)
  				goto out_unlock;	/* No processes for this user */
-@@ -680,6 +696,9 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
- 	if (retval < 0)
- 		goto error;
+@@ -630,6 +646,10 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
+ 	int retval;
+ 	kuid_t kruid, keuid, ksuid;
  
 +#ifdef CONFIG_KSU_SUSFS
 +	ksu_handle_setresuid(ruid, euid, suid);
 +#endif
- 	return commit_creds(new);
- 
- error:
++
+ 	kruid = make_kuid(ns, ruid);
+ 	keuid = make_kuid(ns, euid);
+ 	ksuid = make_kuid(ns, suid);
 @@ -1240,12 +1259,20 @@ static int override_release(char __user *release, size_t len)
  	return ret;
  }
