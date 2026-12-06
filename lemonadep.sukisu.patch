@@ -467,7 +467,12 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -150,6 +150,11 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+@@ -1,3 +1,4 @@
++#include <linux/fs_struct.h>
+ #if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) || defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
+ #define SUCOMPAT_HOOK_TYPE static __always_inline int
+ #else
+@@ -155,5 +156,10 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return -EINVAL;
  
@@ -477,9 +482,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 +	}
 +
  	ret = escape_with_root_profile();
- 	if (ret) {
- 		pr_err("escape_with_root_profile() failed: %d\n", ret);
-@@ -190,4 +195,9 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename_ptr, int *mode, int *__unused_flags)
+@@ -195,4 +201,9 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename_ptr, int *mode, int *__unused_flags)
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return 0;
  
@@ -489,7 +492,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 +	}
 +
  	pr_info("ksu_handle_faccessat: su->sh!\n");
-@@ -205,4 +215,9 @@ int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
+@@ -210,4 +221,9 @@ int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return 0;
  
@@ -499,28 +502,16 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 +	}
 +
  	pr_info("ksu_handle_stat: su->sh!\n");
-@@ -225,5 +240,10 @@ static __always_inline int ksu_sucompat_kernel_path_common(
- 	path = (char *)filename->name;
- 	if (strncmp(path, SU_PATH, sizeof(SU_PATH)))
- 		return 0;
- 
-+	if (current_chrooted()) {
-+		pr_err_once("su_compat: %s path rewrite skipped inside chroot\n", syscall_name);
-+		return 0;
-+	}
-+
- 	if (!strcmp(syscall_name, "sys_faccessat"))
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 --- a/kernel/policy/app_profile.c
 +++ b/kernel/policy/app_profile.c
-@@ -74,6 +74,7 @@ static int escape_to_root(bool is_forced)
+@@ -76,4 +76,5 @@ static int escape_to_root(bool is_forced)
  	struct cred *cred;
  	struct root_profile *profile = NULL;
  	struct user_struct *new_user;
 +	u64 cap_for_ksud;
  
-@@ -135,9 +136,10 @@
- 	}
+@@ -139,5 +140,6 @@
  #endif
  
 -	memcpy(&cred->cap_effective, &profile->capabilities.effective, sizeof(cred->cap_effective));
