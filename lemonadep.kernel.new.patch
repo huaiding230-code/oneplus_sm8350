@@ -5728,24 +5728,26 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
  #include <linux/syscore_ops.h>
  #include <linux/uaccess.h>
  
-+#ifdef CONFIG_KSU
++#ifdef CONFIG_KSU_SUSFS
 +extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
 +#endif
 +
  /*
   * this indicates whether you can reboot with ctrl-alt-del: the default is yes
   */
-@@ -317,6 +321,13 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+@@ -317,6 +321,15 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
  	char buffer[256];
  	int ret = 0;
  
-+#ifdef CONFIG_KSU
++#ifdef CONFIG_KSU_SUSFS
 +	ret = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
-+	if (ret)
++	if (ret) {
 +		goto orig_flow;
++	}
 +	return ret;
 +orig_flow:
 +#endif
++
  	/* We only trust the superuser with rebooting the system. */
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
@@ -6367,7 +6369,7 @@ index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc
  	kuid_t kruid, keuid, ksuid;
  
 +#ifdef CONFIG_KSU_SUSFS
-+	ksu_handle_setresuid(ruid, euid, suid);
+ 	(void)ksu_handle_setresuid(ruid, euid, suid);
 +#endif
 +
  	kruid = make_kuid(ns, ruid);
