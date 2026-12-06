@@ -1694,7 +1694,7 @@ diff --git a/fs/proc/fd.c b/fs/proc/fd.c
  static int seq_show(struct seq_file *m, void *v)
  {
  	struct files_struct *files = NULL;
-@@ -54,11 +69,77 @@
+@@ -54,11 +69,78 @@
  	if (ret)
  		return ret;
  
@@ -1759,6 +1759,7 @@ diff --git a/fs/proc/fd.c b/fs/proc/fd.c
 +			goto bypass_orig_flow;
 +		}
 +	}
++#endif // CONFIG_KSU_SUSFS_SUS_MOUNT
 +
  	seq_printf(m, "pos:\t%lli\nflags:\t0%o\nmnt_id:\t%i\nino:\t%lu\n",
  		   (long long)file->f_pos, f_flags,
