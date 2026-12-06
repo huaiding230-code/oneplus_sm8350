@@ -2,7 +2,7 @@
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 补丁
 # SukiSU 基线：d8aafb76eeef070dad2dc39161ddf922545fce90。
 # 用途：应用到上述固定 SukiSU 源码树；与 lemonadep.kernel.patch 配套使用。
-# 配套内核补丁：lemonadep.kernel.patch（SUSFS 移植自 simonpunk/susfs4ksu 的 gki-android12-5.10 分支）。
+# 配套内核补丁：lemonadep.kernel.patch
 #
 # 本文件包含的改动：
 # 1. 管理器 APK 检测：严格识别 "." 和 ".."，兼容目录项类型为 DT_UNKNOWN 的情况，并避免因 base.apk 的 d_type 不标准而漏检管理器。
@@ -16,7 +16,7 @@
 # 9. chroot 保护：在 execveat、faccessat、newfstatat 的 SU 路径处理前检查当前进程是否处于 chroot。
 # 10. ksud 访问权限：仅将 CAP_DAC_READ_SEARCH 加入 root profile 的 effective 集合，不扩大 permitted/inheritable 集合。
 #
-# 说明：本补丁只针对上述 d8aafb 固定基线；不要套用到其他 SukiSU 提交。
+# 说明：本补丁只针对上述 d8aafb 固定基线；后面的提交基线会高通崩溃。
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
