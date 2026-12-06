@@ -1,9 +1,8 @@
-# 更新时间：2026-12-06 16:50（Europe/Berlin）
+# 更新时间：2026-12-06 23:57（新加坡时间）
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 补丁
 # SukiSU 基线：d8aafb76eeef070dad2dc39161ddf922545fce90。
 # 用途：应用到上述固定 SukiSU 源码树；与 lemonadep.kernel.patch 配套使用。
-# 配套关系：SUSFS 核心移植位于 lemonadep.kernel.patch，参照上游 5.10 对应实现适配至 Linux 5.4；
-#           本文件仅包含 SukiSU 侧配套修改，不重复承载 SUSFS 核心实现。
+# 配套内核补丁：lemonadep.kernel.patch（SUSFS 移植自 simonpunk/susfs4ksu 的 gki-android12-5.10 分支）。
 #
 # 本文件包含的改动：
 # 1. 管理器 APK 检测：严格识别 "." 和 ".."，兼容目录项类型为 DT_UNKNOWN 的情况，并避免因 base.apk 的 d_type 不标准而漏检管理器。
@@ -448,7 +447,7 @@ diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -486,14 +486,14 @@
+@@ -436,14 +436,14 @@
  #endif // KSU_CAN_USE_JUMP_LABEL
  #endif
  
@@ -475,7 +474,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
  #if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) || defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
  #define SUCOMPAT_HOOK_TYPE static __always_inline int
  #else
-@@ -155,6 +156,11 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+@@ -150,6 +151,11 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return -EINVAL;
  
@@ -487,7 +486,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
  	ret = escape_with_root_profile();
  	if (ret) {
  		pr_err("escape_with_root_profile() failed: %d\n", ret);
-@@ -195,6 +201,11 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename_ptr, int *mode, int *__unused_flags)
+@@ -190,6 +196,11 @@ int ksu_handle_faccessat(int *dfd, struct filename **filename_ptr, int *mode, int *__unused_flags)
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return 0;
  
@@ -499,7 +498,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
  	pr_info("ksu_handle_faccessat: su->sh!\n");
  	memcpy_inline(filename->name, sh_path, sizeof(sh_path));
  	return 0;
-@@ -210,6 +221,11 @@ int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
+@@ -205,6 +216,11 @@ int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
  	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
  		return 0;
  

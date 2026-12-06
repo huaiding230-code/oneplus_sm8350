@@ -1,11 +1,7 @@
-# 更新时间：2026-12-06 16:50（Europe/Berlin）
+# 更新时间：2026-12-06 23:57（新加坡时间）
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁
 # 基线：LineageOS/android_kernel_oneplus_sm8350，lineage-24.0。
-# SUSFS 上游参照：simonpunk/susfs4ksu 的 Linux 5.10 对应补丁。
-# 对照文件：kernel_patches/50_add_susfs_in_gki-android12-5.10.patch。
-# 对应上游文件提交：946ad8fec4e6191d8a44d289a2cdf235bc44a682。
-# 移植说明：以该 5.10 实现为上游对照，将 SUSFS 逻辑适配至本仓库 Linux 5.4；
-#          按 5.4 的结构、接口和调用环境作必要适配，并非原样套用 5.10 补丁。
+# SUSFS 移植来源：simonpunk/susfs4ksu 仓库的 gki-android12-5.10 分支（Android 12 / Linux 5.10）。
 # 应用顺序：先对干净的目标内核源码应用本补丁，再按构建流程集成 SukiSU 并应用 lemonadep.sukisu.patch。
 #
 # 本补丁包含的改动：
@@ -7468,7 +7464,7 @@ index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e
 diff --git a/drivers/input/input.c b/drivers/input/input.c
 --- a/drivers/input/input.c
 +++ b/drivers/input/input.c
-@@ -379,6 +384,10 @@
+@@ -384,6 +389,10 @@
  			       unsigned int type, unsigned int code, int value)
  {
  	int disposition = input_get_disposition(dev, type, code, &value);
