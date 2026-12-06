@@ -1,4 +1,4 @@
-# 更新时间：2026-12-06 23:57（新加坡时间）
+# 更新时间：2026-12-07 00:09（新加坡时间）
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁
 # 基线：LineageOS/android_kernel_oneplus_sm8350，lineage-24.0。
 # SUSFS 移植来源：simonpunk/susfs4ksu 仓库的 gki-android12-5.10 分支（Android 12 / Linux 5.10）。
@@ -7461,10 +7461,7 @@ index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e
  #include <linux/input/mt.h>
  #include <linux/module.h>
 
-diff --git a/drivers/input/input.c b/drivers/input/input.c
---- a/drivers/input/input.c
-+++ b/drivers/input/input.c
-@@ -384,6 +389,10 @@
+@@ -379,6 +384,10 @@
  			       unsigned int type, unsigned int code, int value)
  {
  	int disposition = input_get_disposition(dev, type, code, &value);
