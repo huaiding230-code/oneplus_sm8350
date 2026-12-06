@@ -925,19 +925,9 @@ diff --git a/fs/namei.c b/fs/namei.c
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
-@@ -5045,9 +4893,26 @@
- 	const char *link;
+@@ -5046,8 +4894,16 @@
  	int res;
  
-+#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-+	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
-+		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer,
-+							     buflen);
-+		if (!res)
-+			return res;
-+	}
-+#endif
-+
  	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
 -		if (unlikely(inode->i_op->readlink))
 +		if (unlikely(inode->i_op->readlink)) {
@@ -953,6 +943,22 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
+@@ -5071,6 +4911,15 @@
+ 		if (IS_ERR(link))
+ 			return PTR_ERR(link);
+ 	}
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
++		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
++		if (!res) {
++			do_delayed_call(&done);
++			return res;
++		}
++	}
++#endif
+ 	res = readlink_copy(buffer, buflen, link);
+ 	do_delayed_call(&done);
+ 	return res;
 diff --git a/fs/namespace.c b/fs/namespace.c
 index 176bccdf6f3060689213d87b51b190cdbf5bce33..e9ac83befe692ee55a32fb94b5286af1c8fdc503 100644
 --- a/fs/namespace.c
