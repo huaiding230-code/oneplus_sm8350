@@ -6294,9 +6294,7 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 +
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
-+			/* Match the one-character symbol exactly; do not hide all "g*" symbols. */
-+			if ((strlen(*p) == 1 && !strcmp(sym_name, *p)) ||
-+			    (strlen(*p) > 1 && !strncmp(sym_name, *p, strlen(*p))))
++			if (!strncmp(sym_name, *p, strlen(*p)))
 +				return 0;
 +
  	/* if --all-symbols is not specified, then symbols outside the text
