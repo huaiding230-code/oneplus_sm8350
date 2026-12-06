@@ -676,7 +676,25 @@ diff --git a/fs/namei.c b/fs/namei.c
  			if (IS_ERR(dentry))
  				return PTR_ERR(dentry);
  		}
-@@ -3387,6 +3534,13 @@
+@@ -3346,6 +3493,17 @@
+ 	}
+ 
+ 	if (dir_inode->i_op->atomic_open) {
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++		/*
++		 * 5.4 resolves and atomically opens inside lookup_open(). For
++		 * filesystems with a normal lookup path, resolve first so
++		 * do_last() can apply SUSFS redirection before vfs_open().
++		 * Keep atomic_open for filesystems without the fallback methods.
++		 */
++		if (dir_inode->i_op->lookup &&
++		    (!(open_flag & O_CREAT) || dir_inode->i_op->create))
++			goto no_open;
++#endif
+ 		error = atomic_open(nd, dentry, path, file, op, open_flag,
+ 				    mode);
+ 		if (unlikely(error == -ENOENT) && create_error)
+@@ -3387,6 +3545,13 @@
  		goto out_dput;
  	}
  out_no_open:
@@ -690,7 +708,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	path->dentry = dentry;
  	path->mnt = nd->path.mnt;
  	return 0;
-@@ -3415,6 +3569,10 @@
+@@ -3415,6 +3580,10 @@
  	int error;
  
  	nd->flags &= ~LOOKUP_PARENT;
@@ -701,7 +719,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	nd->flags |= op->intent;
  
  	if (nd->last_type != LAST_NORM) {
-@@ -3445,96 +3603,8 @@
+@@ -3445,96 +3614,8 @@
  		 * about to look up
  		 */
  		error = complete_walk(nd);
@@ -798,7 +816,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	audit_inode(nd->name, nd->path.dentry, 0);
  	if (open_flag & O_CREAT) {
  		error = -EISDIR;
-@@ -3623,9 +3693,34 @@
+@@ -3623,9 +3704,34 @@
  		const struct open_flags *op,
  		struct file *file)
  {
@@ -833,7 +851,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	if (unlikely(error))
  		return error;
  	error = mnt_want_write(path.mnt);
-@@ -3653,9 +3748,34 @@
+@@ -3653,9 +3759,34 @@
  
  static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
  {
@@ -868,7 +886,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  		audit_inode(nd->name, path.dentry, 0);
  		error = vfs_open(&path, file);
  		path_put(&path);
-@@ -3666,8 +3786,17 @@
+@@ -3666,8 +3797,17 @@
  static struct file *path_openat(struct nameidata *nd,
  			const struct open_flags *op, unsigned flags)
  {
@@ -886,7 +904,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  	file = alloc_empty_file(op->open_flag, current_cred());
  	if (IS_ERR(file))
-@@ -3681,11 +3810,29 @@
+@@ -3681,11 +3821,29 @@
  		const char *s = path_init(nd, flags);
  		while (!(error = link_path_walk(s, nd)) &&
  			(error = do_last(nd, file, op)) > 0) {
@@ -916,7 +934,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	if (likely(!error)) {
  		if (likely(file->f_mode & FMODE_OPENED))
  			return file;
-@@ -4886,6 +5033,11 @@
+@@ -4886,6 +5044,11 @@
   *
   * Does not call security hook.
   */
@@ -928,7 +946,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
-@@ -4894,8 +5046,16 @@
+@@ -4894,8 +5057,16 @@
  	int res;
  
  	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
@@ -946,7 +964,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
-@@ -4911,6 +5071,15 @@
+@@ -4911,6 +5082,15 @@
  		if (IS_ERR(link))
  			return PTR_ERR(link);
  	}
