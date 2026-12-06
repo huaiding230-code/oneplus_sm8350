@@ -6634,18 +6634,20 @@ index 2d41602b60d835218f1544987d4d0d00ef6e578e..2465511f28669fed531cb4bdf311831e
  /* Policy capability names */
  const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
  	"network_peer_controls",
-@@ -1194,6 +1200,10 @@ void security_compute_av_user(struct selinux_state *state,
+@@ -1194,6 +1200,12 @@ void security_compute_av_user(struct selinux_state *state,
  
  	context_struct_compute_av(policydb, scontext, tcontext, tclass, avd,
  				  NULL);
 +#ifdef CONFIG_KSU_SUSFS
++	rcu_read_lock();
 +	susfs_spoof_avd_allowed_rcu(scontext->type, tcontext->type,
 +					tclass, &avd->allowed);
++	rcu_read_unlock();
 +#endif
   out:
  	read_unlock(&state->ss->policy_rwlock);
  	return;
-@@ -1506,6 +1516,95 @@ static int context_struct_to_sid(struct selinux_state *state,
+@@ -1506,6 +1518,95 @@ static int context_struct_to_sid(struct selinux_state *state,
  	return sidtab_context_to_sid(sidtab, context, sid);
  }
  
