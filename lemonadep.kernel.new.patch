@@ -2175,23 +2175,25 @@ diff --git a/fs/read_write.c b/fs/read_write.c
 index 301c4a4ba1d05d656d13183252577e230e0c962a..ab74097f38aa0dbbee9d01a6c9daaed433049685 100644
 --- a/fs/read_write.c
 +++ b/fs/read_write.c
-@@ -25,6 +25,10 @@
+@@ -25,6 +25,11 @@
  #include <linux/uaccess.h>
  #include <asm/unistd.h>
  
 +#ifdef CONFIG_KSU_SUSFS
-+extern void ksu_handle_sys_read(unsigned int fd);
++extern struct static_key_true ksu_is_init_rc_hook_enabled;
++extern __attribute__((cold)) void ksu_handle_sys_read(unsigned int fd);
 +#endif
 +
  const struct file_operations generic_ro_fops = {
  	.llseek		= generic_file_llseek,
  	.read_iter	= generic_file_read_iter,
-@@ -594,6 +598,9 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
+@@ -594,6 +599,10 @@ ssize_t ksys_read(unsigned int fd, char __user *buf, size_t count)
  
  SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)
  {
 +#ifdef CONFIG_KSU_SUSFS
-+	ksu_handle_sys_read(fd);
++	if (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))
++		ksu_handle_sys_read(fd);
 +#endif
  	return ksys_read(fd, buf, count);
  }
