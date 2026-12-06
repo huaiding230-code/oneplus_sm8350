@@ -1,3 +1,4 @@
+# 更新时间：2026-12-06 23:45
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁
 # 基线：LineageOS/android_kernel_oneplus_sm8350，lineage-24.0。
 # 应用顺序：先对干净的目标内核源码应用本补丁，再按构建流程集成 SukiSU 并应用 lemonadep.sukisu.patch。
