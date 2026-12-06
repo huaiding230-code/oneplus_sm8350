@@ -719,104 +719,58 @@ diff --git a/fs/namei.c b/fs/namei.c
  	nd->flags |= op->intent;
  
  	if (nd->last_type != LAST_NORM) {
-@@ -3445,96 +3614,8 @@
- 		 * about to look up
- 		 */
- 		error = complete_walk(nd);
--		if (error)
--			return error;
--
--		audit_inode(nd->name, dir, AUDIT_INODE_PARENT);
--		/* trailing slashes? */
--		if (unlikely(nd->last.name[nd->last.len]))
--			return -EISDIR;
--	}
--
--	if (open_flag & (O_CREAT | O_TRUNC | O_WRONLY | O_RDWR)) {
--		error = mnt_want_write(nd->path.mnt);
--		if (!error)
--			got_write = true;
--		/*
--		 * do _not_ fail yet - we might not need that or fail with
--		 * a different error; let lookup_open() decide; we'll be
--		 * dropping this one anyway.
--		 */
--	}
--	if (open_flag & O_CREAT)
--		inode_lock(dir->d_inode);
--	else
--		inode_lock_shared(dir->d_inode);
--	error = lookup_open(nd, &path, file, op, got_write);
--	if (open_flag & O_CREAT)
--		inode_unlock(dir->d_inode);
--	else
--		inode_unlock_shared(dir->d_inode);
--
- 	if (error)
- 		goto out;
--
--	if (file->f_mode & FMODE_OPENED) {
--		if ((file->f_mode & FMODE_CREATED) ||
--		    !S_ISREG(file_inode(file)->i_mode))
--			will_truncate = false;
--
--		audit_inode(nd->name, file->f_path.dentry, 0);
--		goto opened;
--	}
--
--	if (file->f_mode & FMODE_CREATED) {
--		/* Don't check for write permission, don't truncate */
--		open_flag &= ~O_TRUNC;
--		will_truncate = false;
--		acc_mode = 0;
--		path_to_nameidata(&path, nd);
--		goto finish_open_created;
--	}
--
--	/*
--	 * If atomic_open() acquired write access it is dropped now due to
--	 * possible mount and symlink following (this might be optimized away if
--	 * necessary...)
--	 */
--	if (got_write) {
--		mnt_drop_write(nd->path.mnt);
--		got_write = false;
--	}
--
--	error = follow_managed(&path, nd);
--	if (unlikely(error < 0))
--		return error;
--
--	if (unlikely(d_is_negative(path.dentry))) {
--		path_to_nameidata(&path, nd);
--		return -ENOENT;
--	}
--
--	/*
--	 * create/update audit record if it already exists.
--	 */
--	audit_inode(nd->name, path.dentry, 0);
--
--	if (unlikely((open_flag & (O_EXCL | O_CREAT)) == (O_EXCL | O_CREAT))) {
--		path_to_nameidata(&path, nd);
--		return -EEXIST;
--	}
--
--	seq = 0;	/* out of RCU mode, so the value doesn't matter */
--	inode = d_backing_inode(path.dentry);
--finish_lookup:
--	error = step_into(nd, &path, 0, inode, seq);
--	if (unlikely(error))
--		return error;
--finish_open:
--	/* Why this, you ask?  _Now_ we might have grown LOOKUP_JUMPED... */
--	error = complete_walk(nd);
--	if (error)
--		return error;
- 	audit_inode(nd->name, nd->path.dentry, 0);
- 	if (open_flag & O_CREAT) {
- 		error = -EISDIR;
-@@ -3623,9 +3704,34 @@
+@@ -3509,6 +3678,26 @@
+ 	if (unlikely(error < 0))
+ 		return error;
+ 
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	inode = d_backing_inode(path.dentry);
++	if (!nd->susfs_redirected && nd->dfd != -1 && inode &&
++	    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode)) {
++		struct filename *redirected;
++
++		redirected = susfs_open_redirect_spoof_do_sys_openat(inode);
++		if (IS_ERR(redirected)) {
++			error = PTR_ERR(redirected);
++			path_put(&path);
++			return error;
++		}
++		if (redirected) {
++			path_put(&path);
++			nd->susfs_redirect_filename = redirected;
++			return 1;
++		}
++	}
++#endif
++
+ 	if (unlikely(d_is_negative(path.dentry))) {
+ 		path_to_nameidata(&path, nd);
+ 		return -ENOENT;
+@@ -3530,6 +3719,23 @@
+ 	error = step_into(nd, &path, 0, inode, seq);
+ 	if (unlikely(error))
+ 		return error;
++#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
++	{
++		inode = d_backing_inode(nd->path.dentry);
++		if (!nd->susfs_redirected && nd->dfd != -1 && inode &&
++		    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode)) {
++			struct filename *redirected;
++
++			redirected = susfs_open_redirect_spoof_do_sys_openat(inode);
++			if (IS_ERR(redirected))
++				return PTR_ERR(redirected);
++			if (redirected) {
++				nd->susfs_redirect_filename = redirected;
++				return 1;
++			}
++		}
++	}
++#endif
+ finish_open:
+ 	/* Why this, you ask?  _Now_ we might have grown LOOKUP_JUMPED... */
+ 	error = complete_walk(nd);
+@@ -3623,9 +3829,34 @@
  		const struct open_flags *op,
  		struct file *file)
  {
@@ -851,7 +805,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	if (unlikely(error))
  		return error;
  	error = mnt_want_write(path.mnt);
-@@ -3653,9 +3759,34 @@
+@@ -3653,9 +3884,34 @@
  
  static int do_o_path(struct nameidata *nd, unsigned flags, struct file *file)
  {
@@ -886,7 +840,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  		audit_inode(nd->name, path.dentry, 0);
  		error = vfs_open(&path, file);
  		path_put(&path);
-@@ -3666,8 +3797,17 @@
+@@ -3666,8 +3922,17 @@
  static struct file *path_openat(struct nameidata *nd,
  			const struct open_flags *op, unsigned flags)
  {
@@ -904,7 +858,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  	file = alloc_empty_file(op->open_flag, current_cred());
  	if (IS_ERR(file))
-@@ -3681,11 +3821,29 @@
+@@ -3681,11 +3946,29 @@
  		const char *s = path_init(nd, flags);
  		while (!(error = link_path_walk(s, nd)) &&
  			(error = do_last(nd, file, op)) > 0) {
@@ -934,7 +888,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  	if (likely(!error)) {
  		if (likely(file->f_mode & FMODE_OPENED))
  			return file;
-@@ -4886,6 +5044,11 @@
+@@ -4886,6 +5169,11 @@
   *
   * Does not call security hook.
   */
@@ -946,7 +900,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  int vfs_readlink(struct dentry *dentry, char __user *buffer, int buflen)
  {
  	struct inode *inode = d_inode(dentry);
-@@ -4894,8 +5057,16 @@
+@@ -4894,8 +5182,16 @@
  	int res;
  
  	if (unlikely(!(inode->i_opflags & IOP_DEFAULT_READLINK))) {
@@ -964,7 +918,7 @@ diff --git a/fs/namei.c b/fs/namei.c
  
  		if (!d_is_symlink(dentry))
  			return -EINVAL;
-@@ -4911,6 +5082,15 @@
+@@ -4911,6 +5207,15 @@
  		if (IS_ERR(link))
  			return PTR_ERR(link);
  	}
