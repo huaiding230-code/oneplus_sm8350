@@ -1,0 +1,120 @@
+name: preflight-50patch-u3-builtin.yml
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel.50patch-u3-merged-v2.patch'
+      - 'lemonadep.sukisu.patch'
+      - '.github/workflows/lemonadep.50patch-u3.builtin.yml'
+      - '.github/workflows/preflight-50patch-u3-builtin.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preflight-50patch-u3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Check 50patch-U3 and SukiSU patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # 1. 签出补丁仓库
+      - name: "1. Checkout Patch Repository"
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      # 2. 拉取目标内核源码
+      - name: "2. Checkout Kernel Source"
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      # 3. 检查并应用新的 50patch-U3 内核补丁
+      - name: "3. Apply kernel 50patch-U3"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.50patch-u3-merged-v2.patch"
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          grep -Fq -- "--ksu-susfs-symbol-hide" scripts/kallsyms.c
+          grep -Fq -- "--ksu-susfs-symbol-hide" scripts/link-vmlinux.sh
+
+      # 4. 按主工作流集成 NoMount
+      - name: "4. Integrate NoMount v2.3.1"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          curl --retry 5 --retry-all-errors --retry-delay 5 -fL "https://raw.githubusercontent.com/maxsteeel/nomount/v2.3.1/kernel/setup.sh" | bash -s v2.3.1
+
+      # 5. 拉取主工作流锁定的 SukiSU 源码
+      - name: "5. Checkout SukiSU d8aafb"
+        run: |
+          set -euo pipefail
+          EXPECTED=d8aafb76eeef070dad2dc39161ddf922545fce90
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git "$EXPECTED"
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
+
+      # 6. 检查并应用 SukiSU 补丁，接入 Kbuild
+      - name: "6. Apply SukiSU patch and integrate Kbuild"
+        run: |
+          set -euo pipefail
+          KERNEL="$GITHUB_WORKSPACE/kernel_source"
+          KSU="$KERNEL/KernelSU"
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          cd "$KERNEL"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+      # 7. 检查新主工作流的补丁、构建和打包顺序
+      - name: "7. Check build workflow"
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_WORKSPACE/.github/workflows/lemonadep.50patch-u3.builtin.yml" <<'PY'
+          from pathlib import Path
+          import sys
+
+          workflow = Path(sys.argv[1]).read_text()
+          required = [
+              "lemonadep.kernel.50patch-u3-merged-v2.patch",
+              "lemonadep.sukisu.patch",
+              "d8aafb76eeef070dad2dc39161ddf922545fce90",
+              "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y",
+              'make "${MAKE_ARGS[@]}" -j1 scripts',
+              "git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3",
+              'zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb-50patch-u3-v2.zip"',
+              "uses: actions/upload-artifact@v7",
+              "path: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb-50patch-u3-v2.zip",
+          ]
+          positions = [workflow.find(item) for item in required]
+          missing = [item for item, pos in zip(required, positions) if pos < 0]
+          if missing:
+              raise SystemExit("主工作流缺少必要配置或步骤：" + ", ".join(missing))
+          if positions != sorted(positions):
+              raise SystemExit("主工作流的补丁、构建和打包步骤顺序错误")
+          print("50patch-U3 主工作流静态检查通过")
+          PY
+
+      # 8. 预检结果
+      - name: "8. Preflight Result"
+        run: echo "50patch-U3 内核补丁、SukiSU 补丁和主工作流检查通过。"
