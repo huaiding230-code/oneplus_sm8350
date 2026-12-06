@@ -302,7 +302,7 @@ index f1e1b14c3cb15fc4fc2c01a0978165832342c5f5..34bcf11e41550a6cc30ee920232d9a6c
 diff --git a/fs/exec.c b/fs/exec.c
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -73,6 +73,20 @@
+@@ -73,6 +73,21 @@
  
  #include <trace/events/sched.h>
  
@@ -311,6 +311,7 @@ diff --git a/fs/exec.c b/fs/exec.c
 +#endif
 +
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
++extern bool ksu_su_compat_is_enabled(void);
 +extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 +extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
 +struct user_arg_ptr;
@@ -336,7 +337,7 @@ diff --git a/fs/exec.c b/fs/exec.c
 +	int preinit_fd = 0;
 +	struct filename *preinit_filename = NULL;
 +
-+	if (!ksu_no_su && !IS_ERR_OR_NULL(filename))
++	if (!ksu_no_su && !IS_ERR_OR_NULL(filename) && ksu_su_compat_is_enabled())
 +		ksu_sucompat_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 +
 +	if (!ksu_no_su && current->pid == 1 && ksu_sucompat_ret != 0 &&
