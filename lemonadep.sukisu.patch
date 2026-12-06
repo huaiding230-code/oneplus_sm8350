@@ -520,7 +520,6 @@ diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
  	cred = prepare_creds();
  	if (!cred) {
 @@ -138,7 +139,8 @@
- 		goto out_abort_creds;
  	}
  #endif
  
@@ -529,3 +528,4 @@ diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 +	memcpy(&cred->cap_effective, &cap_for_ksud, sizeof(cred->cap_effective));
  	memcpy(&cred->cap_permitted, &profile->capabilities.effective, sizeof(cred->cap_permitted));
  	memcpy(&cred->cap_bset, &profile->capabilities.effective, sizeof(cred->cap_bset));
+ 	if (profile->uid != 0) {
