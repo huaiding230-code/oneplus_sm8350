@@ -302,14 +302,17 @@ index f1e1b14c3cb15fc4fc2c01a0978165832342c5f5..34bcf11e41550a6cc30ee920232d9a6c
 diff --git a/fs/exec.c b/fs/exec.c
 --- a/fs/exec.c
 +++ b/fs/exec.c
-@@ -73,6 +73,16 @@
+@@ -73,6 +73,19 @@
  
  #include <trace/events/sched.h>
  
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++#endif
++
 +#if defined(CONFIG_KSU_SUSFS) && defined(CONFIG_KSU_SUSFS_INLINE_HOOK)
 +extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 +extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags, int *retval);
-+extern bool susfs_is_current_proc_no_su(void);
 +extern int ksu_setup_preinit_file(struct filename **filename_ptr, struct user_arg_ptr *argv_user);
 +extern int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr,
 +						   void *argv_user, void *envp_user,
@@ -319,7 +322,7 @@ diff --git a/fs/exec.c b/fs/exec.c
  int suid_dumpable = 0;
  
  static LIST_HEAD(formats);
-@@ -1912,7 +1922,60 @@
+@@ -1912,7 +1925,60 @@
  			      struct user_arg_ptr envp,
  			      int flags)
  {
@@ -1670,12 +1673,13 @@ index fa762c5fbcb28760dcea21953dc7a42938e2443a..9d7201c55a81dfb56fd52354f3c6498f
 diff --git a/fs/proc/fd.c b/fs/proc/fd.c
 --- a/fs/proc/fd.c
 +++ b/fs/proc/fd.c
-@@ -13,11 +13,25 @@
+@@ -13,11 +13,26 @@
  #include <linux/fs.h>
  
  #include <linux/proc_fs.h>
 +#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 +#include <linux/slab.h>
++#include <linux/err.h>
 +#endif
 +#ifdef CONFIG_KSU_SUSFS
 +#include <linux/susfs_def.h>
@@ -1696,7 +1700,7 @@ diff --git a/fs/proc/fd.c b/fs/proc/fd.c
  static int seq_show(struct seq_file *m, void *v)
  {
  	struct files_struct *files = NULL;
-@@ -54,11 +68,71 @@
+@@ -54,11 +69,71 @@
  	if (ret)
  		return ret;
  
@@ -1731,7 +1735,7 @@ diff --git a/fs/proc/fd.c b/fs/proc/fd.c
 +				goto orig_flow;
 +
 +			dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
-+			if (!dpath)
++			if (IS_ERR_OR_NULL(dpath))
 +				goto out_kfree;
 +			if (kern_path(dpath, 0, &path))
 +				goto out_kfree;
@@ -6760,7 +6764,7 @@ diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
   out:
  	read_unlock(&state->ss->policy_rwlock);
  	return;
-@@ -1506,6 +1516,175 @@
+@@ -1506,6 +1516,167 @@
  	return sidtab_context_to_sid(sidtab, context, sid);
  }
  
@@ -6916,14 +6920,6 @@ diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
 +					     sid, gfp);
 +}
 +
-+int susfs_security_context_to_sid_default(struct selinux_state *state,
-+					  const char *scontext, u32 scontext_len,
-+					  u32 *sid, u32 def_sid, gfp_t gfp_flags)
-+{
-+	return susfs_security_context_to_sid_core(state, scontext, scontext_len,
-+						  sid, def_sid, gfp_flags, 1);
-+}
-+
 +int susfs_security_context_to_sid_force(struct selinux_state *state,
 +					const char *scontext, u32 scontext_len,
 +					u32 *sid)
@@ -6936,7 +6932,7 @@ diff --git a/security/selinux/ss/services.c b/security/selinux/ss/services.c
  static int security_context_to_sid_core(struct selinux_state *state,
  					const char *scontext, u32 scontext_len,
  					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-@@ -2276,6 +2455,11 @@
+@@ -2276,6 +2447,11 @@
  	oldmapping = state->ss->map.mapping;
  	state->ss->map.mapping = newmap.mapping;
  	state->ss->map.size = newmap.size;
