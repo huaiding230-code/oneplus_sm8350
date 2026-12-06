@@ -97,8 +97,8 @@ jobs:
           workflow = Path(sys.argv[1]).read_text()
           required = [
               "lemonadep.kernel.50patch-u3-merged-v2.patch",
-              "lemonadep.sukisu.patch",
               "d8aafb76eeef070dad2dc39161ddf922545fce90",
+              "lemonadep.sukisu.patch",
               "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y",
               'make "${MAKE_ARGS[@]}" -j1 scripts',
               "git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3",
