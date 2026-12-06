@@ -52,8 +52,8 @@ jobs:
           cd kernel_source
           curl --retry 5 --retry-all-errors --retry-delay 5 -fL "https://raw.githubusercontent.com/maxsteeel/nomount/v2.3.1/kernel/setup.sh" | bash -s v2.3.1
 
-      # 7. 接入 SukiSU 35104 d8aafb
-      - name: "7. Integrate SukiSU 35104 d8aafb"
+      # 7. 接入 SukiSU d8aafb
+      - name: "7. Integrate SukiSU d8aafb"
         run: |
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           git init "$KSU"
@@ -124,7 +124,7 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU 35104 d8aafb builtin + SUSFS (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU d8aafb builtin + SUSFS for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip" * -x README.md '*placeholder'
 
@@ -132,6 +132,6 @@ jobs:
       - name: "10. Upload Kernel Artifact"
         uses: actions/upload-artifact@v7
         with:
-          name: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb-Image
+          name: SukiSU-SUSFS-Image
           path: SukiSU-SUSFS-Kernel-Lineage-OP9P-d8aafb.zip
           archive: false
