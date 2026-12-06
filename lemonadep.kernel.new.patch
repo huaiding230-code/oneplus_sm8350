@@ -336,6 +336,7 @@ diff --git a/fs/exec.c b/fs/exec.c
 +		ksu_sucompat_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 +
 +	if (!ksu_no_su && current->pid == 1 && ksu_sucompat_ret != 0 &&
++	    !IS_ERR_OR_NULL(filename) &&
 +	    (fd == AT_FDCWD || !(flags & AT_EMPTY_PATH))) {
 +		preinit_fd = ksu_setup_preinit_file(&filename, &argv);
 +		if (preinit_fd > 0) {
