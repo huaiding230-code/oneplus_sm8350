@@ -5760,7 +5760,7 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
  
  static int token_profit[0x10000];
  
-@@ -224,8 +225,536 @@
+@@ -224,8 +225,538 @@
  		NULL };
  
  	int i;
@@ -6291,13 +6291,15 @@ diff --git a/scripts/kallsyms.c b/scripts/kallsyms.c
 +
 +	if (ksu_susfs_symbol_hide)
 +		for (p = ksu_susfs_prefixes; *p; p++)
-+			if (!strncmp(sym_name, *p, strlen(*p)))
++			/* Match the one-character symbol exactly; do not hide all "g*" symbols. */
++			if ((strlen(*p) == 1 && !strcmp(sym_name, *p)) ||
++			    (strlen(*p) > 1 && !strncmp(sym_name, *p, strlen(*p))))
 +				return 0;
 +
  	/* if --all-symbols is not specified, then symbols outside the text
  	 * and inittext sections are discarded */
  	if (!all_symbols) {
-@@ -751,6 +1280,8 @@
+@@ -751,6 +1282,8 @@
  				absolute_percpu = 1;
  			else if (strcmp(argv[i], "--base-relative") == 0)
  				base_relative = 1;
