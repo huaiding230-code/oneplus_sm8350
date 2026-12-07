@@ -1,22 +1,21 @@
-# 更新时间：2026-12-07 00:19（新加坡时间）
+# 更新时间：2026-12-07 22:27（新加坡时间）
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 补丁
 # SukiSU 基线：d8aafb76eeef070dad2dc39161ddf922545fce90。
 # 用途：应用到上述固定 SukiSU 源码树；与 lemonadep.kernel.patch 配套使用。
 # 配套内核补丁：lemonadep.kernel.patch
 #
-# 本文件包含的改动：
-# 1. 管理器 APK 检测：严格识别 "." 和 ".."，兼容目录项类型为 DT_UNKNOWN 的情况，并避免因 base.apk 的 d_type 不标准而漏检管理器。
-# 2. SU 兼容路径处理：提供内核侧 sucompat 状态查询和 Linux 5.4 faccessat/newfstatat 路径钩子，将 SU 路径按现有逻辑转换为 shell 路径；重复提示日志改为只输出一次。
-# 3. 优先级 UID 过滤：在 packages.list 更新后重新解析优先级 UID 规则，保持管理器配置与内核过滤表同步。
-# 4. SELinux 策略快照：只记录 KSU 自身新增的 allow 规则，避免后续恢复快照时回滚 Zygisk Next 等第三方组件添加的规则。
-# 5. KSU FD supercall：完善 FD 安装/释放日志，并限制非 root 请求只能由管理器 UID 发起。
-# 6. Seccomp 保留：管理器和 Root 授权分支保留继承的 Seccomp filter，只把当前 ABI 对应的 reboot 系统调用加入内核 action_cache，供 KSU FD 握手使用。
+# 本补丁功能：
+# 1. 管理器 APK 识别：遍历安装目录时准确跳过 "." 和 ".."，识别 base.apk，并兼容 DT_UNKNOWN 等目录项类型，避免漏检管理器。
+# 2. SU 兼容路径重定向：提供内核侧 sucompat 状态查询及 Linux 5.4 faccessat/newfstatat 路径处理，将 SU 路径按规则重定向至 shell 或 ksud，并对相关状态提示进行单次输出。
+# 3. 优先级 UID 过滤：在 packages.list 发生变更时重新解析优先级 UID 规则，使管理器配置与内核过滤表保持同步。
+# 4. SELinux 权限快照：在 KSU 修改策略规则前，按源类型、目标类型和对象类别保存原始 allow 权限位图，供 SUSFS 进行权限判断及 AVC 日志伪装规避。
+# 5. KSU FD supercall：记录 FD 安装、释放及请求处理状态，并校验非 root 请求仅由管理器 UID 发起。
+# 6. Seccomp：按当前任务 ABI 将 reboot syscall 加入对应 seccomp_filter 的 action-cache，并设置 SukiSU 原有 TIF_KSU_MANAGED 标记；缓存属于 filter，共享该 filter 的任务共享缓存命中，不做 task 级授权隔离。
 # 7. KSU 管理进程标记：在 sucompat 的 Seccomp 快速拒绝判断之前检查 TIF_KSU_MANAGED；未标记进程仍遵循原有 Seccomp 限制。
-# 8. 其他修正：减少重复的状态提示日志。
-# 9. chroot 保护：在 execveat、faccessat、newfstatat 的 SU 路径处理前检查当前进程是否处于 chroot。
-# 10. ksud 访问权限：仅将 CAP_DAC_READ_SEARCH 加入 root profile 的 effective 集合，不扩大 permitted/inheritable 集合。
+# 8. chroot 路径保护：在 execveat、faccessat、stat/newfstatat 的 SU 路径重定向前检测 chroot 环境，并在其中阻止路径重写。
+# 9. ksud 文件读取权限：在 root profile 的 effective capability 集合中启用 CAP_DAC_READ_SEARCH，同时保持 permitted 和 inheritable 集合不变。
 #
-# 说明：本补丁只针对上述 d8aafb 固定基线；后面的提交基线会高通崩溃。
+# 适配基线：本补丁适用于 SukiSU d8aafb76eeef070dad2dc39161ddf922545fce90 固定提交及对应源码布局。
 
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
@@ -134,7 +133,7 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 +		return 0;
 +
 +	if (current_chrooted()) {
-+		pr_err_once("su_compat: %s path rewrite skipped inside chroot\\n", syscall_name);
++		pr_err_once("su_compat: %s path rewrite skipped inside chroot\n", syscall_name);
 +		return 0;
 +	}
 +
@@ -309,7 +308,7 @@ diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
  
  	cred = prepare_creds();
  	if (!cred) {
-@@ -85,12 +86,12 @@ static int escape_to_root(bool is_forced)
+@@ -85,12 +86,12 @@
  	}
  
  	if (!is_forced && ksu_get_uid_t(cred->euid) == 0) {
@@ -329,12 +328,11 @@ diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
  #endif
  
 -	memcpy(&cred->cap_effective, &profile->capabilities.effective, sizeof(cred->cap_effective));
-+	cap_for_ksud = profile->capabilities.effective | CAP_DAC_READ_SEARCH;
++	cap_for_ksud = profile->capabilities.effective | (1ULL << CAP_DAC_READ_SEARCH);
 +	memcpy(&cred->cap_effective, &cap_for_ksud, sizeof(cred->cap_effective));
  	memcpy(&cred->cap_permitted, &profile->capabilities.effective, sizeof(cred->cap_permitted));
  	memcpy(&cred->cap_bset, &profile->capabilities.effective, sizeof(cred->cap_bset));
  	if (profile->uid != 0) {
-
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
 index d171463335ae1823a93588fd05d14ce0f1969899..e401e6060c0ec8e08523de5ac007ad2764c791f2 100644
 --- a/kernel/selinux/sepolicy.c
@@ -402,32 +400,44 @@ index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..0cc469520efd9a0c64ccfa68ac8b5988
  			pr_err("install ksu fd reply err\n");
  			ksu_close_fd(fd);
 
+diff --git a/kernel/kernel_includes.h b/kernel/kernel_includes.h
+--- a/kernel/kernel_includes.h
++++ b/kernel/kernel_includes.h
+@@ -105,6 +105,7 @@
+ #include <linux/rcupdate.h>
+ #include <linux/rwsem.h>
+ #include <linux/sched.h>
++#include <linux/sched/signal.h>
+ #include <linux/seccomp.h>
+ #include <linux/security.h>
+ #include <linux/seq_file.h>
 diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 --- a/kernel/hook/setuid_hook.c
 +++ b/kernel/hook/setuid_hook.c
-@@ -1,3 +1,21 @@
-+/* 按当前进程 ABI，只放行 KSU FD 握手所需的 reboot 系统调用。 */
-+static inline void ksu_cache_reboot_for_current(void)
-+{
-+	struct seccomp_filter *filter = current->seccomp.filter;
-+
-+	if (current->seccomp.mode != SECCOMP_MODE_FILTER || !filter)
-+		return;
-+
-+	spin_lock_irq(&current->sighand->siglock);
+@@ -1,3 +1,17 @@
 +#ifdef CONFIG_COMPAT
-+	if (is_compat_task())
-+		ksu_seccomp_allow_cache(filter, SECCOMP_KSU_COMPAT_NR_REBOOT, true);
-+	else
++#define KSU_COMPAT_NR_REBOOT 88
 +#endif
-+		ksu_seccomp_allow_cache(filter, __NR_reboot, false);
-+	spin_unlock_irq(&current->sighand->siglock);
++static inline void ksu_seccomp_allow_reboot_cache(struct seccomp_filter *filter)
++{
++#ifdef CONFIG_COMPAT
++	if (is_compat_task()) {
++		ksu_seccomp_allow_cache(filter, KSU_COMPAT_NR_REBOOT, true);
++		return;
++	}
++#endif
++	ksu_seccomp_allow_cache(filter, __NR_reboot, false);
 +}
 +
  static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
  {
  	if (!new || !old)
-@@ -13,26 +31,23 @@
+@@ -10,28 +24,34 @@
+ 	if (unlikely(!!old_uid))
+ 		return;
+ 
++	clear_thread_flag(TIF_KSU_MANAGED);
++
  	if (IS_ENABLED(CONFIG_KSU_DEBUG))
  		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
  
@@ -436,24 +446,31 @@ diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 -	if (unlikely(is_uid_manager(new_uid)))
 -		goto install_ksu_fd;
 +	if (unlikely(is_uid_manager(new_uid))) {
-+		ksu_cache_reboot_for_current();
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
 +		pr_info("install fd for manager: %d\n", new_uid);
 +		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED);
 +		return;
 +	}
  
 -	if (ksu_is_allow_uid_for_current(new_uid))
 -		goto kill_seccomp;
 +	if (ksu_is_allow_uid_for_current(new_uid)) {
-+		ksu_cache_reboot_for_current();
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
 +		set_thread_flag(TIF_KSU_MANAGED);
 +		return;
 +	}
  
  	// Handle kernel umount
  	ksu_handle_umount(new, old);
- 	return;
+-	return;
 -
 -install_ksu_fd:
 -	pr_info("install fd for manager: %d\n", new_uid);
@@ -462,62 +479,91 @@ diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 -kill_seccomp:
 -	disable_seccomp();
 -	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
--	return;
+ 	return;
  }
  
- #ifdef CONFIG_KSU_SUSFS
-@@ -67,11 +82,12 @@
+@@ -57,6 +77,7 @@
+ 
+ static int handle_zygote_setresuid(uid_t ruid)
+ {
++	clear_thread_flag(TIF_KSU_MANAGED);
+ 	// Check if spawned process is isolated service first, and force to do umount if so
+ 	if (is_isolated_process(ruid)) {
+ 		susfs_set_current_proc_no_su();
+@@ -67,11 +88,14 @@
  	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
  	//   will always return true, that's why we need to explicitly check if new_uid belongs to
  	//   ksu manager.
 -	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
-+	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
  	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
 -		disable_seccomp();
-+		ksu_cache_reboot_for_current();
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
  		pr_info("install fd for manager: %d\n", ruid);
  		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
  
-@@ -83,9 +99,10 @@
+@@ -83,9 +107,15 @@
  		goto do_umount;
  	}
  
 -	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
-+	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
  	if (ksu_is_allow_uid_for_current(ruid)) {
 -		disable_seccomp();
-+		ksu_cache_reboot_for_current();
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
  
-@@ -115,11 +132,12 @@
+@@ -104,6 +134,7 @@
+ 
+ static int handle_zygote_next_setresuid(uid_t ruid)
+ {
++	clear_thread_flag(TIF_KSU_MANAGED);
+ 	// Check if spawned process is isolated service first, and force to do umount if so
+ 	if (is_isolated_process(ruid)) {
+ 		susfs_set_current_proc_no_su();
+@@ -115,11 +146,14 @@
  	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
  	//   will always return true, that's why we need to explicitly check if new_uid belongs to
  	//   ksu manager.
 -	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
-+	// - 保留管理器的 Seccomp 过滤器，只放行 KSU FD 握手调用。
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
  	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
 -		disable_seccomp();
-+		ksu_cache_reboot_for_current();
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
  		pr_info("install fd for manager: %d\n", ruid);
  		ksu_install_fd();
-+		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}
  
-@@ -132,9 +150,10 @@
+@@ -132,9 +166,15 @@
  		goto do_susfs_work;
  	}
  
 -	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
-+	// Root 授权应用也保留 Seccomp，只放行 KSU FD 握手调用。
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
  	if (ksu_is_allow_uid_for_current(ruid)) {
 -		disable_seccomp();
-+		ksu_cache_reboot_for_current();
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
 +		set_thread_flag(TIF_KSU_MANAGED);
  		return 0;
  	}

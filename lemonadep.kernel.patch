@@ -1,30 +1,31 @@
-# 更新时间：2026-12-07 00:09（新加坡时间）
+# 更新时间：2026-12-07 22:27（新加坡时间）
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁
 # 基线：LineageOS/android_kernel_oneplus_sm8350，lineage-24.0。
 # SUSFS 移植来源：simonpunk/susfs4ksu 仓库的 gki-android12-5.10 分支（Android 12 / Linux 5.10）。
 # 应用顺序：先对干净的目标内核源码应用本补丁，再按构建流程集成 SukiSU 并应用 lemonadep.sukisu.patch。
 #
-# 本补丁包含的改动：
-# 1. 内核接入：加入 SUSFS/KSU 所需的内核构建接入、头文件及调用入口。
-# 2. SUSFS 核心：新增 fs/susfs.c、include/linux/susfs.h 和 susfs_def.h，并接入 Linux 5.4 对应的 VFS、dcache、procfs 等路径。
+# 本补丁功能：
+# 1. 构建与调用接入：提供 SUSFS/KSU 所需的内核构建配置、头文件及内核调用入口。
+# 2. SUSFS 核心：提供 fs/susfs.c、include/linux/susfs.h 和 susfs_def.h，并在 Linux 5.4 对应的 VFS、dcache、procfs 等路径执行 SUSFS 处理。
 # 3. SUS_PATH：按规则隐藏指定文件和目录，并在路径查找、目录项及 dcache 查询过程中执行过滤。
-# 4. SUS_MOUNT：隐藏指定挂载及挂载 ID，同步处理 mount、mountinfo、proc 挂载列表和 fdinfo 等可见信息。
+# 4. SUS_MOUNT：隐藏指定挂载及挂载 ID，并过滤 mount、mountinfo、proc 挂载列表和 fdinfo 中的相关信息。
 # 5. SUS_MAP：过滤指定文件的内存映射信息，覆盖 maps、map_files、pagemap 及相关远程内存检查路径。
 # 6. SUS_KSTAT：伪装指定文件的 stat/statfs、设备号和 inode 等属性，并处理 proc fd、映射及文件通知信息中的泄漏路径。
-# 7. OPEN_REDIRECT：在 Linux 5.4 的路径解析、VFS 打开、临时文件、O_PATH、readlink 和 proc 显示路径中接入重定向处理。
-# 8. UID 优先级过滤：将 SUSFS 优先级 UID 规则接入 ioprio_get/ioprio_set。
-# 9. SELinux 隐藏与伪装：接入 KSU 域识别、SELinux 状态/策略/AVC 处理、上下文转换及 inode SELinux 标签设置路径。
-# 10. 系统信息处理：支持 uname、/proc/cmdline 等信息伪装，并处理 KSU/SUSFS 相关符号隐藏。
-# 11. execve、sucompat 与 preinit：接入 execve 处理、sucompat 前后置回调和 preinit 文件处理；失败时恢复原执行路径并清理临时 FD。
-# 12. KSU 辅助钩子：接入 faccessat/stat、init.rc 读取、reboot 握手及 input event 等内核调用入口。
-# 13. Seccomp：扩展 KSU 专用 allow-cache 接口，分别处理 ARM64 原生和 ARM32 compat 系统调用；不关闭 Seccomp，也不强制改变过滤模式。
-# 14. QRTR 待机唤醒策略：细化 Sensor、Modem、ADSP 服务的唤醒条件，过滤不需要唤醒 AP 的服务及控制流量。
+# 7. OPEN_REDIRECT：在 Linux 5.4 的路径解析、VFS 打开、临时文件、O_PATH、readlink 和 proc 显示路径中执行路径重定向。
+# 8. UID 优先级过滤：在 ioprio_get/set 与 getpriority/setpriority 中，根据 SUSFS 规则限制对指定目标 UID 的优先级查询和设置。
+# 9. SELinux 隐藏与伪装：识别 KSU 域，并对 SELinux 状态、策略规则和 AVC 信息进行隐藏或伪装，支持上下文转换及 inode SELinux 标签设置。
+# 10. 系统信息伪装：支持 uname、/proc/cmdline 等系统信息的伪装处理。
+# 11. 执行路径处理：在 execve/execveat 流程中调用 KSU sucompat 前置与后置处理及 preinit 文件处理；处理失败时回退原执行路径并清理临时 FD。
+# 12. KSU 辅助调用：在 faccessat/stat、init.rc 读取、reboot 和 input event 等内核路径中调用对应的 KSU 处理逻辑。
+# 13. Seccomp：按当前任务 ABI 将 reboot syscall 加入对应 seccomp_filter 的 allow-cache；缓存属于 filter，共享该 filter 的任务共享缓存命中，不附加 task 级授权位。
+# 14. QRTR 待机唤醒策略：按 Sensor、Modem、ADSP 服务类别筛选消息，避免无需唤醒 AP 的服务及控制流量触发唤醒。
 # 15. GLINK 待机唤醒策略：按通道识别 IPCRTR、PMIC_LOGS 等消息，过滤完成通知和非关键日志数据造成的无效唤醒。
-# 16. zRAM：默认压缩算法调整为 LZ4，并选择对应的 CRYPTO_LZ4 支持。
-# 17. IPA 配套：保留 IPA 所需的 eMBMS 接口声明及相关构建脚本调整。
-# 18. 构建配套：同步调整 kallsyms、链接及版本字符串等脚本，使相关符号处理与补丁功能匹配。
+# 16. zRAM 压缩：使用 LZ4 作为默认压缩算法，并启用对应的 CRYPTO_LZ4 支持。
+# 17. IPA/eMBMS 接口：导出 embms_tm_multicast_recv 回调符号供相关模块使用；IPA 客户端没有回调时不输出空回调错误日志。
+# 18. KSU/SUSFS 符号隐藏：在 kallsyms 生成阶段按符号前缀过滤相关符号，并通过 CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS 控制启用。
+# 19. 内核版本标识：生成内核本地版本字符串时不附加 -dirty 后缀。
 #
-# 注释按本补丁实际修改范围整理；各 SUSFS 子功能是否生效仍取决于 defconfig、Kconfig 和运行时设置。
+# SUSFS 子功能是否生效取决于 defconfig、Kconfig 和运行时设置。
 # 本补丁不引入 KPM；KPM 的关闭状态由 builtin 构建工作流显式配置。
 diff --git a/block/ioprio.c b/block/ioprio.c
 index d70980d85c551cc72a01a78f1c60547dd6266280..41183828f9976612275112b6a174de0a3fd5e7a1 100644
@@ -352,7 +353,7 @@ diff --git a/fs/exec.c b/fs/exec.c
  int suid_dumpable = 0;
  
  static LIST_HEAD(formats);
-@@ -1912,7 +1925,60 @@
+@@ -1912,7 +1927,60 @@
  			      struct user_arg_ptr envp,
  			      int flags)
  {
@@ -2718,7 +2719,7 @@ diff --git a/fs/susfs.c b/fs/susfs.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,2587 @@
+@@ -0,0 +0,2587 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -5311,7 +5312,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..a58550de93ef68863aad48d092dc9d62d6ef3c29
 --- /dev/null
 +++ b/include/linux/susfs.h
-@@ -0,0 +1,261 @@
+@@ -0,0 +0,261 @@
 +#ifndef KSU_SUSFS_H
 +#define KSU_SUSFS_H
 +
@@ -5578,7 +5579,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..34417965baa7ec7b98176b5138c27010e9e5ca27
 --- /dev/null
 +++ b/include/linux/susfs_def.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +0,169 @@
 +#ifndef KSU_SUSFS_DEF_H
 +#define KSU_SUSFS_DEF_H
 +
@@ -5768,7 +5769,7 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
  	int ret = 0;
  
 +#ifdef CONFIG_KSU
-+	/* SukiSU's documented descriptor handshake, not a reboot request. */
++	/* Only KSU/SUSFS magic values are private handshakes, not real reboots. */
 +	if ((unsigned int)magic1 == 0xDEADBEEF &&
 +	    ((unsigned int)magic2 == 0xCAFEBABE
 +#ifdef CONFIG_KSU_SUSFS
@@ -5780,8 +5781,8 @@ index 790c2f514a5558b3ba2773e2792637d6fc47df32..5e1ed7a1f1c7a6f7150b61ac187bd873
 +			goto orig_flow;
 +		return ret;
 +	}
-+#endif
 +orig_flow:
++#endif
  	/* We only trust the superuser with rebooting the system. */
  	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
  		return -EPERM;
@@ -6408,7 +6409,7 @@ index 3ed05f046c92e2bd9e036b4a95172917dcebf3ac..1dc62e3d02ced161bae2c12f8d5183fc
  	kruid = make_kuid(ns, ruid);
  	keuid = make_kuid(ns, euid);
  	ksuid = make_kuid(ns, suid);
-@@ -1240,12 +1259,20 @@ static int override_release(char __user *release, size_t len)
+@@ -1240,12 +1260,20 @@ static int override_release(char __user *release, size_t len)
  	return ret;
  }
  
@@ -7081,55 +7082,51 @@ index 0db725a5462629661b45d7dc5dda001b4e33013e..55cada11eb8a4b0de35bc85322e6c57c
 diff --git a/include/linux/seccomp.h b/include/linux/seccomp.h
 --- a/include/linux/seccomp.h
 +++ b/include/linux/seccomp.h
-@@ -16,6 +16,11 @@
+@@ -16,6 +16,10 @@
  #include <asm/seccomp.h>
  
  struct seccomp_filter;
 +
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
-+extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
-+				    bool compat);
++extern void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr, bool compat);
 +#endif
  /**
   * struct seccomp - the state of a seccomp'ed process
   *
-diff --git a/arch/arm64/include/asm/seccomp.h b/arch/arm64/include/asm/seccomp.h
---- a/arch/arm64/include/asm/seccomp.h
-+++ b/arch/arm64/include/asm/seccomp.h
-@@ -15,6 +15,7 @@
- #define __NR_seccomp_write_32		__NR_compat_write
- #define __NR_seccomp_exit_32		__NR_compat_exit
- #define __NR_seccomp_sigreturn_32	__NR_compat_rt_sigreturn
-+#define SECCOMP_KSU_COMPAT_NR_REBOOT	88
- #endif /* CONFIG_COMPAT */
- 
- #include <asm-generic/seccomp.h>
 diff --git a/kernel/seccomp.c b/kernel/seccomp.c
 --- a/kernel/seccomp.c
 +++ b/kernel/seccomp.c
-@@ -348,6 +348,22 @@
+@@ -348,9 +348,29 @@
+ 	WARN_ON_ONCE(true);
  	return false;
  }
  #endif /* SECCOMP_ARCH_NATIVE */
 +#if defined(CONFIG_KSU) && defined(CONFIG_SECCOMP_FILTER)
-+void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr,
-+			     bool compat)
++void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr, bool compat)
 +{
 +	if (!filter || nr < 0)
 +		return;
-+#ifdef SECCOMP_ARCH_NATIVE
-+	if (!compat && nr < SECCOMP_ARCH_NATIVE_NR)
-+		set_bit(nr, filter->cache.allow_native);
++
++	if (compat) {
 +#ifdef SECCOMP_ARCH_COMPAT
-+	else if (compat && nr < SECCOMP_ARCH_COMPAT_NR)
-+		set_bit(nr, filter->cache.allow_compat);
++		if (nr < SECCOMP_ARCH_COMPAT_NR)
++			set_bit(nr, filter->cache.allow_compat);
 +#endif
++		return;
++	}
++
++#ifdef SECCOMP_ARCH_NATIVE
++	if (nr < SECCOMP_ARCH_NATIVE_NR)
++		set_bit(nr, filter->cache.allow_native);
 +#endif
 +}
 +#endif
  
  /**
   * seccomp_run_filters - evaluates all seccomp filters against @sd
+  * @sd: optional seccomp data to be passed to filters
+  * @match: stores struct seccomp_filter that resulted in the return value,
+
 diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
 --- a/security/selinux/hooks.c
 +++ b/security/selinux/hooks.c
@@ -7431,7 +7428,7 @@ diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
  	LSM_HOOK_INIT(inode_getxattr, selinux_inode_getxattr),
  	LSM_HOOK_INIT(inode_listxattr, selinux_inode_listxattr),
  	LSM_HOOK_INIT(inode_removexattr, selinux_inode_removexattr),
-@@ -7156,7 +7424,11 @@
+@@ -7156,8 +7424,12 @@
  	LSM_HOOK_INIT(d_instantiate, selinux_d_instantiate),
  
  	LSM_HOOK_INIT(getprocattr, selinux_getprocattr),
@@ -7443,7 +7440,7 @@ diff --git a/security/selinux/hooks.c b/security/selinux/hooks.c
  
  	LSM_HOOK_INIT(ismaclabel, selinux_ismaclabel),
  	LSM_HOOK_INIT(secctx_to_secid, selinux_secctx_to_secid),
-
+ 	LSM_HOOK_INIT(release_secctx, selinux_release_secctx),
 diff --git a/drivers/input/input.c b/drivers/input/input.c
 index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e8dd44d7f 100644
 --- a/drivers/input/input.c
@@ -7460,7 +7457,6 @@ index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e
  #include <linux/idr.h>
  #include <linux/input/mt.h>
  #include <linux/module.h>
-
 @@ -379,6 +384,10 @@
  			       unsigned int type, unsigned int code, int value)
  {
@@ -7472,4 +7468,3 @@ index 45fdb9bdf08d42c9a6efda70e9422a16a2d1c1a3..520002f1e73beafd4bd902b988a6a60e
  
  	if (disposition != INPUT_IGNORE_EVENT && type != EV_SYN)
  		add_input_randomness(type, code, value);
-
