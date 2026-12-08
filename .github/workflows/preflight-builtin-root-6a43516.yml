@@ -58,6 +58,7 @@ jobs:
           grep -Fq 'lemonadep.sukisu.root.6a43516.patch' "$TEST"
           grep -Fq 'CONFIG_KSU=y' "$TEST"
           grep -Fq 'CONFIG_KSU_FEATURE_ADBROOT=y' "$TEST"
+          grep -Fq 'CONFIG_SECCOMP_FILTER=y' "$TEST"
           grep -Fq -- '--disable KPM' "$TEST"
           grep -Fq -- '--disable KSU_SUSFS' "$TEST"
           grep -Fq 'CONFIG_(KSU_SUSFS(_[A-Z0-9_]+)?|KPM)=y' "$TEST"
@@ -105,6 +106,8 @@ jobs:
 
           BOOT_EVENT="$KSU/kernel/runtime/boot_event.c"
           DYNAMIC_MANAGER="$KSU/kernel/extension/dynamic_manager.c"
+          SUPER_CALL="$KSU/kernel/supercall/supercall.c"
+          SUPER_CALL_UAPI="$KSU/kernel/include/uapi/supercall.h"
           test -s "$BOOT_EVENT"
           test -s "$DYNAMIC_MANAGER"
           grep -Fq '#include "runtime/boot_event.c"' "$KSU/kernel/ksu.c"
@@ -115,7 +118,15 @@ jobs:
           grep -Fq 'saved = override_creds(ksu_cred);' "$DYNAMIC_MANAGER"
           grep -Fq 'while (done < len)' "$DYNAMIC_MANAGER"
           grep -Fq 'if (ret == -ENOENT)' "$DYNAMIC_MANAGER"
+          test -s "$SUPER_CALL"
+          test -s "$SUPER_CALL_UAPI"
+          grep -Fq '#include "supercall/supercall.c"' "$KSU/kernel/ksu.c"
+          grep -Fq 'int ksu_handle_sys_reboot(' "$SUPER_CALL"
+          grep -Fq 'KSU_INSTALL_MAGIC1' "$SUPER_CALL_UAPI"
+          grep -Fq 'KSU_INSTALL_MAGIC2' "$SUPER_CALL_UAPI"
+          grep -Fq 'ksu_handle_sys_reboot(magic1, magic2, cmd, &arg)' "$KERNEL_PATCH"
           echo "DYNAMIC_MANAGER_POST_FS_DATA=PASS"
+          echo "SUPERCALL_REBOOT_FD=PASS"
           echo "SUKISU_SOURCE=PASS"
 
       # 6. 零 fuzz 预检并应用 SukiSU 补丁
