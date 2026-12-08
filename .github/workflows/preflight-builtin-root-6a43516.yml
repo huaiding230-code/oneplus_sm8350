@@ -1,0 +1,145 @@
+name: preflight-builtin-root-6a43516.yml
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel.root.6a43516.patch'
+      - 'lemonadep.sukisu.root.6a43516.patch'
+      - '.github/workflows/lemonadep.builtin.root.6a43516.yml'
+      - '.github/workflows/preflight-builtin-root-6a43516.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: builtin-root-6a43516-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: 检查 6a43516 纯 SukiSU root 补丁
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # 1. 签出补丁仓库
+      - name: "1. 签出补丁仓库"
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      # 2. 拉取目标内核源码
+      - name: "2. 拉取内核源码"
+        uses: actions/checkout@v5
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      # 3. 检查补丁文件、构建工作流和 6a43516 基线
+      - name: "3. 检查补丁与 6a43516 纯 root 配置"
+        run: |
+          set -euo pipefail
+          EXPECTED=6a43516aed46887bc964fffeab1c38e457a3b185
+          TEST="$GITHUB_WORKSPACE/.github/workflows/lemonadep.builtin.root.6a43516.yml"
+          KERNEL_PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.root.6a43516.patch"
+          SUKISU_PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.root.6a43516.patch"
+          test -s "$KERNEL_PATCH"
+          test -s "$SUKISU_PATCH"
+          test -s "$TEST"
+          grep -Fq "$EXPECTED" "$TEST"
+          grep -Fq 'lemonadep.kernel.root.6a43516.patch' "$TEST"
+          grep -Fq 'lemonadep.sukisu.root.6a43516.patch' "$TEST"
+          grep -Fq 'CONFIG_KSU=y' "$TEST"
+          grep -Fq 'CONFIG_KSU_FEATURE_ADBROOT=y' "$TEST"
+          grep -Fq -- '--disable KPM' "$TEST"
+          if grep -Eq 'CONFIG_KSU_SUSFS|CONFIG_KPM=y' "$TEST"; then
+            echo "纯 root 工作流不应启用 SUSFS 或 KPM"
+            exit 1
+          fi
+          echo "PATCH_FILES=PASS"
+          echo "SUKISU_PIN=PASS"
+          echo "ROOT_ONLY_CONFIG=PASS"
+
+      # 4. 零 fuzz 预检并应用内核补丁
+      - name: "4. 预检并应用内核补丁"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.root.6a43516.patch"
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          git diff --check
+          echo "KERNEL_PATCH=PASS"
+
+      # 5. 拉取准确的 SukiSU 6a43516 源码
+      - name: "5. 拉取 SukiSU 6a43516"
+        run: |
+          set -euo pipefail
+          EXPECTED=6a43516aed46887bc964fffeab1c38e457a3b185
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+          git init -q "$KSU"
+          git -C "$KSU" fetch --quiet --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git "$EXPECTED"
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
+
+          BOOT_EVENT="$KSU/kernel/runtime/boot_event.c"
+          DYNAMIC_MANAGER="$KSU/kernel/extension/dynamic_manager.c"
+          test -s "$BOOT_EVENT"
+          test -s "$DYNAMIC_MANAGER"
+          grep -Fq '#include "runtime/boot_event.c"' "$KSU/kernel/ksu.c"
+          ALLOW_LINE=$(grep -nF 'ksu_load_allow_list();' "$BOOT_EVENT" | cut -d: -f1)
+          DYNAMIC_LINE=$(grep -nF 'ksu_dynamic_manager_load();' "$BOOT_EVENT" | cut -d: -f1)
+          test -n "$ALLOW_LINE" && test -n "$DYNAMIC_LINE"
+          test "$DYNAMIC_LINE" -gt "$ALLOW_LINE"
+          grep -Fq 'saved = override_creds(ksu_cred);' "$DYNAMIC_MANAGER"
+          grep -Fq 'while (done < len)' "$DYNAMIC_MANAGER"
+          grep -Fq 'if (ret == -ENOENT)' "$DYNAMIC_MANAGER"
+          echo "DYNAMIC_MANAGER_POST_FS_DATA=PASS"
+          echo "SUKISU_SOURCE=PASS"
+
+      # 6. 零 fuzz 预检并应用 SukiSU 补丁
+      - name: "6. 预检并应用 SukiSU 补丁"
+        run: |
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.root.6a43516.patch"
+          KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+          cd "$KSU"
+          if ! patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"; then
+            echo "=== SukiSU 6a43516 补丁目标文件 ==="
+            for FILE in kernel/extension/dynamic_sig_fallback.c kernel/feature/sucompat.c kernel/policy/app_profile.c; do
+              echo "=== $FILE ==="
+              case "$FILE" in
+                kernel/extension/dynamic_sig_fallback.c) nl -ba "$FILE" | sed -n '65,110p' ;;
+                kernel/feature/sucompat.c) nl -ba "$FILE" | sed -n '145,375p;590,730p;790,815p' ;;
+                kernel/policy/app_profile.c) nl -ba "$FILE" | sed -n '75,110p' ;;
+              esac
+            done
+            exit 1
+          fi
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          git diff --check
+          echo "SUKISU_PATCH=PASS"
+
+      # 7. 检查 Kbuild 接入
+      - name: "7. 检查 Kbuild 接入"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          test -L drivers/kernelsu
+          test -f drivers/kernelsu/Kconfig
+          test "$(grep -Fxc 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig)" -eq 1
+          git diff --check
+          echo "KERNELSU_KBUILD=PASS"
+
+      # 8. 预检结果
+      - name: "8. 预检结果"
+        run: echo "6a43516 源码、两个纯 root 补丁和 Kbuild 接入全部通过预检。"
