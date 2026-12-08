@@ -59,6 +59,12 @@ jobs:
           grep -Fq 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           echo "KERNELSU_TAG=v0.9.5"
           echo "KERNELSU_COMMIT=$EXPECTED"
+          # 当前 LineageOS 5.4 内核提供的是 strncpy_from_user_nofault，修正 v0.9.5 的版本分支调用
+          COMPAT="KernelSU/kernel/kernel_compat.c"
+          test "$(grep -Fc 'return strncpy_from_unsafe_user(dst, unsafe_addr, count);' "$COMPAT")" -eq 1
+          sed -i 's/return strncpy_from_unsafe_user(dst, unsafe_addr, count);/return strncpy_from_user_nofault(dst, unsafe_addr, count);/' "$COMPAT"
+          grep -Fq 'return strncpy_from_user_nofault(dst, unsafe_addr, count);' "$COMPAT"
+          echo "KERNELSU_5_4_NOFAULT_COMPAT=patched"
 
       # 5. 配置并编译官方 KernelSU 内核
       - name: "5. Configure and Build KernelSU Kernel"
