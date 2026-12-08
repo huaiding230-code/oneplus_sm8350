@@ -126,7 +126,7 @@ diff --git a/fs/stat.c b/fs/stat.c
 diff --git a/kernel/reboot.c b/kernel/reboot.c
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c
-@@ -17,6 +17,10 @@
+@@ -17,7 +17,10 @@
  #include <linux/syscalls.h>
  #include <linux/syscore_ops.h>
  #include <linux/uaccess.h>
