@@ -1,7 +1,7 @@
 # 一加 9 Pro（lemonadep）/ LineageOS 24.0 / SukiSU builtin 纯 root 适配补丁
 # 固定 SukiSU 源码基线：6a43516aed46887bc964fffeab1c38e457a3b185。
 # 仅保留 root、管理器识别、sucompat 和 Seccomp 处理所需修改。
-# 本补丁只用于上述 d8aafb 固定基线的纯 root 编译验证。
+# 本补丁只用于上述 6a43516 固定基线的纯 root 编译验证。
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
 --- a/kernel/extension/dynamic_sig_fallback.c
