@@ -39,35 +39,38 @@ jobs:
           curl --retry 5 --retry-all-errors --retry-delay 5 -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-17.0.0_r1/clang-r596125.tar.gz" | tar -xz -C toolchain/clang
           echo "${GITHUB_WORKSPACE}/toolchain/clang/bin" >> "$GITHUB_PATH"
 
-      # 5. 预检并应用纯 SukiSU 内核补丁
-      - name: "5. Preflight and apply SukiSU kernel patch"
+      # 5. 只接入 SukiSU 必需的内核调用接口
+      - name: "5. Apply SukiSU Kernel Integration"
         run: |
+          set -euo pipefail
           PATCH="${GITHUB_WORKSPACE}/lemonadep.kernel.root.6a43516.patch"
           cd kernel_source
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          EXPECTED_FILES=$(printf '%s\n' drivers/Makefile fs/exec.c fs/open.c fs/stat.c)
+          ACTUAL_FILES=$(git diff --name-only | sort)
+          test "$ACTUAL_FILES" = "$EXPECTED_FILES"
+          git diff --check
 
-      # 6. 拉取指定 SukiSU 上游提交并预检、应用补丁
+      # 6. 拉取并接入固定版本 SukiSU
       - name: "6. Checkout and integrate SukiSU 6a43516"
         run: |
+          set -euo pipefail
           EXPECTED=6a43516aed46887bc964fffeab1c38e457a3b185
           KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
           PATCH="${GITHUB_WORKSPACE}/lemonadep.sukisu.root.6a43516.patch"
-
           git init "$KSU"
           git -C "$KSU" fetch --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git "$EXPECTED"
           git -C "$KSU" checkout --detach FETCH_HEAD
           test "$(git -C "$KSU" rev-parse HEAD)" = "$EXPECTED"
-
           cd "$KSU"
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
-
           cd "${GITHUB_WORKSPACE}/kernel_source"
           ln -s ../KernelSU/kernel drivers/kernelsu
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      # 7. 仅启用 KSU root 并编译内核（KPM 完全关闭）
+      # 7. 只启用 SukiSU root、ADBROOT 和 Seccomp Filter
       - name: "7. Configure and Build SukiSU Root Kernel"
         run: |
           set -euo pipefail
@@ -75,13 +78,11 @@ jobs:
           OUT="${GITHUB_WORKSPACE}/out"
           DEFCONFIG="arch/arm64/configs/vendor/lahaina-qgki_defconfig"
           IMAGE="$OUT/arch/arm64/boot/Image"
-
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_SECCOMP_FILTER=y
           CONFIG_KSU=y
           CONFIG_KSU_FEATURE_ADBROOT=y
           EOF
-
           MAKE_ARGS=(
             ARCH=arm64
             LLVM=1
@@ -93,53 +94,29 @@ jobs:
             LOCALVERSION=-RONOVA
             O="$OUT"
           )
-
           make "${MAKE_ARGS[@]}" vendor/lahaina-qgki_defconfig
           scripts/config --file "$OUT/.config" --disable KPM --disable KSU_SUSFS
           make "${MAKE_ARGS[@]}" olddefconfig
           grep -qx 'CONFIG_KSU=y' "$OUT/.config"
           grep -qx 'CONFIG_KSU_FEATURE_ADBROOT=y' "$OUT/.config"
           grep -qx 'CONFIG_SECCOMP_FILTER=y' "$OUT/.config"
-          if grep -Eq '^CONFIG_(KSU_SUSFS(_[A-Z0-9_]+)?|KPM)=y
+          if grep -Eq '^CONFIG_(KSU_SUSFS(_[A-Z0-9_]+)?|KPM)=y$' "$OUT/.config"; then
+            echo "SUSFS/KPM 必须保持关闭"
+            exit 1
+          fi
           make "${MAKE_ARGS[@]}" -j1 prepare
           make "${MAKE_ARGS[@]}" -j1 scripts
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
-
           test -s "$IMAGE"
 
-      # 8. 打包普通内核 Image（不执行额外注入）
+      # 8. 打包普通内核 Image
       - name: "8. Pack AnyKernel3 ZIP"
         run: |
           set -euo pipefail
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin root 6a43516 (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
-          cd AnyKernel3
-          zip -r9 "${GITHUB_WORKSPACE}/SukiSU-root-Kernel-Lineage-OP9P-6a43516-test.zip" * -x README.md '*placeholder'
-
-      # 9. 上传构建产物
-      - name: "9. Upload Kernel Artifact"
-        uses: actions/upload-artifact@v7
-        with:
-          name: SukiSU-root-Kernel-Lineage-OP9P-6a43516-test
-          path: SukiSU-root-Kernel-Lineage-OP9P-6a43516-test.zip
-          archive: false
- "$OUT/.config"; then echo "SUSFS/KPM must remain disabled"; exit 1; fi
-          make "${MAKE_ARGS[@]}" -j1 prepare
-          make "${MAKE_ARGS[@]}" -j1 scripts
-          make "${MAKE_ARGS[@]}" -j"$(nproc)"
-
-          test -s "$IMAGE"
-
-      # 8. 打包普通内核 Image（不执行额外注入）
-      - name: "8. Pack AnyKernel3 ZIP"
-        run: |
-          set -euo pipefail
-          git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
-          git -C AnyKernel3 checkout --detach 60340c301ced9c923e02f05f1dd435c2f84d63c4
-          cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin root 6a43516 (KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's/^kernel[.]string=.*/kernel.string=SukiSU builtin root 6a43516 (SUSFS and KPM disabled) for OnePlus 9 Pro/' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "${GITHUB_WORKSPACE}/SukiSU-root-Kernel-Lineage-OP9P-6a43516-test.zip" * -x README.md '*placeholder'
 
