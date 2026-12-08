@@ -59,10 +59,20 @@ jobs:
           grep -Fq 'CONFIG_KSU=y' "$TEST"
           grep -Fq 'CONFIG_KSU_FEATURE_ADBROOT=y' "$TEST"
           grep -Fq -- '--disable KPM' "$TEST"
-          if grep -Eq 'CONFIG_KSU_SUSFS|CONFIG_KPM=y' "$TEST"; then
-            echo "纯 root 工作流不应启用 SUSFS 或 KPM"
+          grep -Fq -- '--disable KSU_SUSFS' "$TEST"
+          grep -Fq 'CONFIG_(KSU_SUSFS(_[A-Z0-9_]+)?|KPM)=y' "$TEST"
+          if grep -Eq 'CONFIG_(RPS|FANOTIFY|SECURITY_YAMA|NTFS_FS)=y' "$TEST"; then
+            echo "构建配置中不应夹带无关设备功能"
             exit 1
           fi
+          if grep -Eq '^diff --git a/(drivers/block/zram/|drivers/rpmsg/|net/|scripts/|techpack/|kernel/reboot[.]c)' "$KERNEL_PATCH"; then
+            echo "内核补丁包含非 SukiSU 设备改动或未验证的 reboot 接口"
+            exit 1
+          fi
+          grep -Fq 'diff --git a/drivers/Makefile' "$KERNEL_PATCH"
+          grep -Fq 'diff --git a/fs/exec.c' "$KERNEL_PATCH"
+          grep -Fq 'diff --git a/fs/open.c' "$KERNEL_PATCH"
+          grep -Fq 'diff --git a/fs/stat.c' "$KERNEL_PATCH"
           echo "PATCH_FILES=PASS"
           echo "SUKISU_PIN=PASS"
           echo "ROOT_ONLY_CONFIG=PASS"
@@ -76,6 +86,9 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
           git diff --check
+          EXPECTED_FILES=$(printf 'drivers/Makefile\nfs/exec.c\nfs/open.c\nfs/stat.c')
+          ACTUAL_FILES=$(git diff --name-only | sort)
+          test "$ACTUAL_FILES" = "$(printf '%s\n' "$EXPECTED_FILES" | sort)"
           echo "KERNEL_PATCH=PASS"
 
       # 5. 拉取准确的 SukiSU 6a43516 源码
@@ -142,4 +155,4 @@ jobs:
 
       # 8. 预检结果
       - name: "8. 预检结果"
-        run: echo "6a43516 源码、两个纯 root 补丁和 Kbuild 接入全部通过预检。"
+        run: echo "6a43516 SukiSU 源码、精简内核接口补丁、纯 root 配置和 Kbuild 接入全部通过预检。"
