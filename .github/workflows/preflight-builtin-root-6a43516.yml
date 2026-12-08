@@ -99,6 +99,7 @@ jobs:
           set -euo pipefail
           EXPECTED=6a43516aed46887bc964fffeab1c38e457a3b185
           KSU="$GITHUB_WORKSPACE/kernel_source/KernelSU"
+          KERNEL_PATCH="$GITHUB_WORKSPACE/lemonadep.kernel.root.6a43516.patch"
           git init -q "$KSU"
           git -C "$KSU" fetch --quiet --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git "$EXPECTED"
           git -C "$KSU" checkout --quiet --detach FETCH_HEAD
