@@ -86,7 +86,7 @@ jobs:
           patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
           patch --batch --forward --fuzz=0 -p1 < "$PATCH"
           git diff --check
-          EXPECTED_FILES=$(printf '%s\\n' drivers/Makefile fs/exec.c fs/open.c fs/stat.c)
+          EXPECTED_FILES=$(printf '%s\n' drivers/Makefile fs/exec.c fs/open.c fs/stat.c)
           ACTUAL_FILES=$(git diff --name-only | sort)
           test "$ACTUAL_FILES" = "$(printf '%s\n' "$EXPECTED_FILES" | sort)"
           echo "KERNEL_PATCH=PASS"
