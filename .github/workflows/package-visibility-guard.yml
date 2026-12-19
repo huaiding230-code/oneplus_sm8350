@@ -1,5 +1,11 @@
 name: Build Package Visibility Guard
 
+# 用途：构建“隐藏元数据暴露”模块（SukiSU + Zygisk，Android 17，ARM64）。
+# 模块通过辅助 DEX、LSPlant 和原生库，在运行时控制目标应用的包可见性/元数据暴露。
+# 本工作流只负责恢复源码、编译和打包，不会修改内核或内核补丁。
+# 产物：PackageVisibilityGuard-SukiSU-Zygisk-Android17-arm64 ZIP。
+
+# 触发条件：模块源码或本工作流更新时自动构建，也支持手动启动。
 on:
   push:
     branches:
@@ -9,33 +15,40 @@ on:
       - "tools/PackageVisibilityGuard/**"
   workflow_dispatch:
 
+# 只需要读取仓库内容，不需要写入仓库权限。
 permissions:
   contents: read
 
+# 构建任务：在 Ubuntu runner 上生成可刷入的 ARM64 Zygisk 模块。
 jobs:
   build:
     name: Build arm64 Zygisk module
     runs-on: ubuntu-26.04
     steps:
+      # 1. 拉取模块配置、源码归档分片和构建脚本。
       - name: Checkout
         uses: actions/checkout@v7.0.1
 
+      # 2. 安装 Java 17，供 Android/Gradle 工程使用。
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
+      # 3. 准备 Android SDK 命令行工具。
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4.0.4
         with:
           packages: platform-tools
 
+      # 4. 设置 Gradle 版本并启用构建缓存。
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.5.0
         with:
           gradle-version: "8.11.1"
 
+      # 5. 安装 Android 35、Build Tools、NDK 和 CMake 编译依赖。
       - name: Install Android build packages
         run: |
           sdkmanager \
@@ -44,6 +57,9 @@ jobs:
             "ndk;30.0.16248370" \
             "cmake;3.31.6"
 
+      # 6. 拼接 Base64 源码分片并解压；注入目标包名列表和模块安装脚本。
+      #    同时应用 inotify 热更新和 LSPlant 兼容补丁，并检查包名格式。
+      #    缺少 source.zip.b64.* 分片会在此步骤直接失败。
       - name: Restore source archive and prepare runtime configuration
         shell: bash
         run: |
@@ -86,6 +102,7 @@ jobs:
           echo "Runtime package list template:"
           cat "$project/module/hidden_packages.txt"
 
+      # 7. 编译模块的辅助 DEX 和 ARM64 原生库。
       - name: Build helper DEX and native library
         shell: bash
         run: |
@@ -93,6 +110,8 @@ jobs:
           cd "$PVG_PROJECT"
           gradle --no-daemon --stacktrace :helper:assembleRelease
 
+      # 8. 生成刷入 ZIP；补齐 LSPlant 及所需 C++ 运行库，修正动态库搜索路径。
+      #    最后检查模块库是否齐全，并验证 ZIP 包结构。
       - name: Package flashable module
         shell: bash
         run: |
@@ -144,6 +163,7 @@ jobs:
           zip -T "$module_zip"
           unzip -l "$module_zip"
 
+      # 9. 上传最终可刷入 ZIP，作为 GitHub Actions 构建产物保存 14 天。
       - name: Upload installable module
         uses: actions/upload-artifact@v7.0.2
         with:
