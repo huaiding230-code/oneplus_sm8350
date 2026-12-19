@@ -1,0 +1,154 @@
+name: Build Package Visibility Guard
+
+on:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - ".github/workflows/package-visibility-guard.yml"
+      - "tools/PackageVisibilityGuard/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build arm64 Zygisk module
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Java
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6.5.0
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Android build packages
+        run: |
+          sdkmanager \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;30.0.16248370" \
+            "cmake;3.31.6"
+
+      - name: Restore source archive and prepare runtime configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="tools/PackageVisibilityGuard"
+          encoded="$RUNNER_TEMP/pvg-source.zip.b64"
+          archive="$RUNNER_TEMP/pvg-source.zip"
+          extract_root="$RUNNER_TEMP/pvg-unpack"
+
+          : > "$encoded"
+          for part in "$source_dir"/source.zip.b64.*; do
+            [[ -f "$part" ]] || { echo "Missing source archive part: $part" >&2; exit 1; }
+            cat "$part" >> "$encoded"
+          done
+
+          base64 --decode "$encoded" > "$archive"
+          unzip -t "$archive"
+          rm -rf "$extract_root"
+          mkdir -p "$extract_root"
+          unzip -q "$archive" -d "$extract_root"
+          project="$extract_root/PackageVisibilityGuard-src"
+
+          cp "$source_dir/hidden_packages.txt" "$project/module/hidden_packages.txt"
+          cp "$source_dir/module-customize.sh" "$project/module/customize.sh"
+          chmod 0755 "$project/module/customize.sh"
+
+          echo "Applying event-driven inotify reload support..."
+          base64 --decode "$source_dir/inotify-live-reload.patch.gz.b64" | gzip -dc | patch --batch -p1 -d "$extract_root"
+          bash "$source_dir/apply-lsplant-64-fix.sh" "$project"
+
+          while IFS= read -r package_name; do
+            [[ -z "$package_name" || "$package_name" == \#* ]] && continue
+            if [[ ! "$package_name" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$ ]]; then
+              echo "Invalid package name in hidden_packages.txt: $package_name" >&2
+              exit 1
+            fi
+          done < "$project/module/hidden_packages.txt"
+
+          echo "PVG_PROJECT=$project" >> "$GITHUB_ENV"
+          echo "Runtime package list template:"
+          cat "$project/module/hidden_packages.txt"
+
+      - name: Build helper DEX and native library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PVG_PROJECT"
+          gradle --no-daemon --stacktrace :helper:assembleRelease
+
+      - name: Package flashable module
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y patchelf
+
+          cd "$PVG_PROJECT"
+          bash scripts/package-module.sh
+
+          module_zip="$PVG_PROJECT/build/dist/PackageVisibilityGuard-SukiSU-Zygisk-Android17-arm64-v0.3.0.zip"
+          lsplant_so="$(find "$PVG_PROJECT/helper" "$HOME/.gradle/caches" -type f -name liblsplant.so -print -quit)"
+          [[ -n "$lsplant_so" && -s "$lsplant_so" ]] || {
+            echo "liblsplant.so was not found in the Gradle/Prefab build outputs." >&2
+            exit 1
+          }
+
+          work="$RUNNER_TEMP/pvg-module"
+          rm -rf "$work"
+          mkdir -p "$work"
+          unzip -q "$module_zip" -d "$work"
+          [[ -s "$work/zygisk/arm64-v8a.so" ]] || {
+            echo "Missing arm64 Zygisk module library." >&2
+            exit 1
+          }
+
+          cp "$lsplant_so" "$work/zygisk/liblsplant.so"
+
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK root is not set}}"
+          ndk_libcxx="$sdk_root/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          if readelf -d "$work/zygisk/liblsplant.so" | grep -q 'Shared library: \[libc++_shared.so\]'; then
+            [[ -s "$ndk_libcxx" ]] || {
+              echo "liblsplant.so needs libc++_shared.so, but the NDK runtime was not found." >&2
+              exit 1
+            }
+            cp "$ndk_libcxx" "$work/zygisk/libc++_shared.so"
+          fi
+
+          for library in "$work"/zygisk/*.so; do
+            patchelf --set-rpath '$ORIGIN' "$library"
+          done
+
+          readelf -d "$work/zygisk/arm64-v8a.so" | grep -F 'Library runpath: [$ORIGIN]'
+          readelf -d "$work/zygisk/arm64-v8a.so" | grep -F 'Shared library: [liblsplant.so]'
+          [[ -s "$work/zygisk/liblsplant.so" ]]
+
+          rm -f "$module_zip"
+          (cd "$work" && zip -qr9 "$module_zip" .)
+          zip -T "$module_zip"
+          unzip -l "$module_zip"
+
+      - name: Upload installable module
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: PackageVisibilityGuard-SukiSU-Zygisk-Android17-arm64
+          path: ${{ env.PVG_PROJECT }}/build/dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+          archive: false

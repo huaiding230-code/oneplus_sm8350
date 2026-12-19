@@ -1,0 +1,63 @@
+name: preflight-builtin-nova.yml
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel.patch'
+      - '.github/workflows/lemonadep.builtin-nova.yml'
+      - '.github/workflows/preflight-builtin-nova.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Check Linux 5.4 builtin integration
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: "1. Checkout Patch Repository"
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: "2. Checkout Linux 5.4 Kernel Source"
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: "3. Apply Linux 5.4 kernel patch"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+
+      - name: "4. Checkout SukiSU-Nova builtin"
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: shs-sssh/SukiSU-Nova
+          ref: builtin-lemonadep-lineage24
+          path: kernel_source/KernelSU
+          fetch-depth: 1
+
+      - name: "5. Integrate SukiSU-Nova Kbuild"
+        run: |
+          set -euo pipefail
+          KERNEL="$GITHUB_WORKSPACE/kernel_source"
+          KSU="$KERNEL/KernelSU"
+          test -s "$KSU/kernel/Makefile"
+          ln -s ../KernelSU/kernel "$KERNEL/drivers/kernelsu"
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' "$KERNEL/drivers/Kconfig"
+
+      - name: "6. Preflight Result"
+        run: echo "Linux 5.4 kernel patch and SukiSU-Nova builtin configuration verified successfully."

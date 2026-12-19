@@ -1,0 +1,116 @@
+name: publish-susfs-latest-builtin.yml
+
+on:
+  workflow_run:
+    workflows:
+      - test-susfs-v240-5.10-copy.yml
+    types:
+      - completed
+    branches:
+      - review/susfs-v240-5.10-copy-test
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout production branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: lineage-24.0
+          fetch-depth: 1
+
+      - name: Download patch pair from successful build
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: SUSFS-latest-d8aafb-full-patch-pair
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: tested-patches
+
+      - name: Reject stale SUSFS candidate patches
+        run: |
+          set -euo pipefail
+          PATCH="tested-patches/lemonadep.kernel-new.patch"
+          grep -Fq 'tmp_entry->type_value == type_value' "$PATCH"
+          grep -Fq 'static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);' "$PATCH"
+          grep -Fq 'h *= 0x85ebca6b;' "$PATCH"
+
+      - name: Checkout clean Linux 5.4 source for zero-fuzz preflight
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: Zero-fuzz preflight for full kernel and Codeberg SukiSU d8aafb patches
+        run: |
+          set -euo pipefail
+          cd kernel_source
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.kernel-new.patch"
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.kernel-new.patch"
+
+          KSU="$PWD/KernelSU"
+          git init -q "$KSU"
+          PRIMARY_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
+          FALLBACK_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+          KSU_COMMIT="d8aafb76eeef070dad2dc39161ddf922545fce90"
+          if ! git -C "$KSU" fetch --quiet --depth=1 "$PRIMARY_URL" "$KSU_COMMIT"; then
+            echo "::warning::Codeberg fetch failed; falling back to the legacy SukiSU repository."
+            git -C "$KSU" fetch --quiet --depth=1 "$FALLBACK_URL" "$KSU_COMMIT"
+          fi
+          git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$KSU" rev-parse HEAD)" = "d8aafb76eeef070dad2dc39161ddf922545fce90"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.sukisu-new.patch"
+          patch --batch --forward --fuzz=0 -p1 < "${GITHUB_WORKSPACE}/tested-patches/lemonadep.sukisu-new.patch"
+          echo "FULL_KERNEL_PATCH=PASS"
+          echo "D8AAFB_SUKISU_PATCH=PASS"
+
+      - name: Publish tested full patch pair
+        run: |
+          set -euo pipefail
+          test -s tested-patches/lemonadep.kernel-new.patch
+          test -s tested-patches/lemonadep.sukisu-new.patch
+          test -s tested-patches/patch-manifest.txt
+
+          cp tested-patches/lemonadep.kernel-new.patch lemonadep.kernel.patch
+          cp tested-patches/lemonadep.sukisu-new.patch lemonadep.sukisu.patch
+
+          KERNEL_HEADER="$(mktemp)"
+          {
+            echo "# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁"
+            echo "# 本补丁集成 KernelSU 与 SUSFS：SUS_PATH、SUS_MOUNT、SUS_MAP、SUS_KSTAT、OPEN_REDIRECT、优先级 UID 过滤。"
+            echo "# 同时包含 VFS/procfs/SELinux 适配、uname/cmdline/bootconfig 伪装、KSU 内核钩子及 Seccomp reboot FD 握手缓存。"
+            echo "# 还包含 QRTR/GLINK 待机唤醒策略调整、bootconfig 支持、zRAM LZ4 默认压缩等补丁内改动。"
+            echo "# 具体改动以本文件后续 diff 为准；运行时功能仍受内核配置和管理器设置控制。"
+            cat lemonadep.kernel.patch
+          } > "$KERNEL_HEADER"
+          mv "$KERNEL_HEADER" lemonadep.kernel.patch
+
+          SUKISU_HEADER="$(mktemp)"
+          {
+            echo "# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ SukiSU builtin 补丁"
+            echo "# 基线：SukiSU d8aafb76eeef070dad2dc39161ddf922545fce90。"
+            echo "# 本补丁包含管理器 APK 检测兼容修正、SU 兼容路径内核钩子、优先级 UID 过滤表刷新、KSU SELinux 域识别。"
+            echo "# 同时只快照 KSU 自身 SELinux allow 规则、限制 KSU FD supercall 请求来源，并保留 Seccomp filter。"
+            echo "# 管理器/授权分支仅缓存当前 ABI 的 reboot FD 握手系统调用；未标记进程继续遵守原有 Seccomp 限制。"
+            cat lemonadep.sukisu.patch
+          } > "$SUKISU_HEADER"
+          mv "$SUKISU_HEADER" lemonadep.sukisu.patch
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lemonadep.kernel.patch lemonadep.sukisu.patch
+          git diff --cached --check
+          if git diff --cached --quiet; then
+            echo "Published patch pair already matches the tested build."
+          else
+            git commit -m "Update full kernel patches to latest SUSFS upstream"
+            git push origin HEAD:lineage-24.0
+          fi

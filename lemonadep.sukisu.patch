@@ -1,0 +1,1354 @@
+# 修改时间：2026-12-14 23:22:26 +08:00
+#
+# Diff 功能说明（按文件逐项对应；仅记录 SukiSU 补丁独有或具体适配内容）
+# [01] 管理器 APK 身份识别（kernel/extension/dynamic_sig_fallback.c）：精确匹配 base.apk 文件名，不依赖 DT_REG；目录类型为 DT_UNKNOWN 时仍继续遍历子目录，兼容不同文件系统的 d_type 返回行为，确保后续管理器身份判定可完成。
+# [02] SuCompat 5.4 路径适配（kernel/feature/sucompat.c）：导出 SuCompat 启用状态；在 5.4 syscall 入口按用户指针处理 faccessat/newfstatat 路径，使用 copy_from_user()/untagged_addr() 安全读取并重写 /system/bin/su；保留 execveat/旧内核兼容分支，并在 chroot 环境阻止 SU 路径重定向。SUSFS syscall 接入总览见内核补丁 [15]，此处只说明 SukiSU 侧的具体实现适配。
+# [03] 优先级 UID 刷新触发（kernel/manager/pkg_observer.c）：在 packages.list 对应的包重命名 observer 中调用 susfs_parse_priority_app_strings()，刷新包名到 UID 的过滤表。该功能总览及 UID 表用途已在内核补丁 [12] 说明，这里不重复展开。
+# [04] ksud 能力补充（kernel/policy/app_profile.c）：构造 ksud 的 effective capability 时额外加入 CAP_DAC_READ_SEARCH，允许其执行所需的目录读取/搜索操作；同时将重复的“已是 root”和禁止提权提示改为 pr_info_once，避免同一提示反复刷屏。
+# [05] KSU FD 请求权限校验（kernel/supercall/supercall.c）：处理安装 KSU FD 的 reboot magic 请求前，允许 root 启动阶段请求及管理器 UID 请求，拒绝其他 UID 并返回 -EPERM；FD 安装/释放日志改为 pr_info_once，减少重复日志。
+# [06] setresuid 与 Seccomp 管理标记（kernel/hook/setuid_hook.c）：不再通过关闭 Seccomp 放行管理器或授权应用；改为向共享 seccomp_filter action-cache 放行对应 ABI 的 reboot syscall（覆盖 native/compat），并以 TIF_KSU_MANAGED 标记管理器及授权进程，管理器仍安装 KSU FD；zygote 派生路径在重新判定 UID 前清理旧标记。Seccomp action-cache 与标记机制总览见内核补丁 [16]，此处说明 SukiSU 的 UID 分支和调用时机。
+# [07] Linux 5.4 SELinux 策略接口适配（kernel/selinux/rules.c）：按 5.4 的 selinux_state 或旧式全局 policydb 接口取得策略数据库、读写锁及策略代数；在锁可用时直接更新策略，无法取得锁时回退 stop_machine；策略批处理在受保护的执行路径中应用并刷新 AVC 缓存。此项是 SukiSU sepolicy 接口兼容适配，不重复内核补丁 [14] 的 SELinux 隐藏功能说明。
+# [08] SELinux rules.c 回退重写：撤销 legacy sepolicy patching 的替代实现，恢复原有 5.4 policydb 更新路径。
+# 来源：huaiding230-code/SukiSU-Nova commit 035e5b61ce4f031a767a63ece7cb5343bc60a918，仅取 kernel/selinux/rules.c 变更，不包含 Kbuild 修改。
+#
+# 与 Linux 5.10 Android 12 SUSFS 适配基线的差异
+# [01] SuCompat 路径接口：5.4 的 faccessat/stat 在 syscall 入口处理 const char __user **；按 5.4 路径生命周期读取并改写用户路径，保留重定向和 chroot 保护。
+# [02] 优先级 UID 刷新：通过 Linux 5.4 的 LSM inode_rename observer 刷新包名对应 UID，按当前内核接口适配。
+# [03] SukiSU syscall、Seccomp、管理器 FD 和 capability 相关钩子独立于 SUSFS 核心，配合 lemonadep.kernel.patch 提供 5.4 builtin 接口。
+
+diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
+index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
+--- a/kernel/extension/dynamic_sig_fallback.c
++++ b/kernel/extension/dynamic_sig_fallback.c
+@@ -83,7 +83,8 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+     struct fb_dir_ctx *c = container_of(ctx, struct fb_dir_ctx, ctx);
+     char dirpath[DATA_PATH_LEN];
+ 
+-    if (!strncmp(name, "..", namelen) || !strncmp(name, ".", namelen))
++    if ((namelen == 1 && name[0] == '.') ||
++        (namelen == 2 && name[0] == '.' && name[1] == '.'))
+         return FILLDIR_ACTOR_CONTINUE; // Skip "." and ".."
+ 
+     if (d_type == DT_DIR && namelen >= 8 && !strncmp(name, "vmdl", 4) && !strncmp(name + namelen - 4, ".tmp", 4)) {
+@@ -96,13 +97,13 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+         return FILLDIR_ACTOR_CONTINUE;
+     }
+ 
+-    if (d_type == DT_REG && namelen == 8 && !memcmp(name, "base.apk", 8)) {
++    if (namelen == 8 && !memcmp(name, "base.apk", 8)) {
+         if (!c->matched && is_manager_apk(dirpath))
+             c->matched = true;
+         return FILLDIR_ACTOR_CONTINUE;
+     }
+ 
+-    if (d_type == DT_DIR && c->depth > 0) {
++    if ((d_type == DT_DIR || d_type == DT_UNKNOWN) && c->depth > 0) {
+         struct fb_path *p = kzalloc(sizeof(*p), GFP_KERNEL);
+ 
+         if (!p) {
+
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -1,3 +1,4 @@
++#include <linux/fs_struct.h>
+ #if defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE) || defined(CONFIG_KSU_HACK_ARM64_BRANCH_LINK)
+ #define SUCOMPAT_HOOK_TYPE static __always_inline int
+ #else
+@@ -41,6 +42,11 @@
+ static const char su_path[] = SU_PATH;
+ static const char sh_path[] = SH_PATH;
+ static const char ksud_path[] = KSUD_PATH;
++
++bool ksu_su_compat_is_enabled(void)
++{
++	return ksu_su_compat_active();
++}
+ #else
+ static bool ksu_su_compat_enabled __read_mostly = true;
+ #endif
+@@ -150,13 +156,18 @@
+ 	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
+ 		return -EINVAL;
+ 
++	if (current_chrooted()) {
++		pr_err_once("ksu_handle_execveat_sucompat: SU redirect blocked inside chroot\n");
++		return -EINVAL;
++	}
++
+ 	ret = escape_with_root_profile();
+ 	if (ret) {
+ 		pr_err("escape_with_root_profile() failed: %d\n", ret);
+ 		return -EINVAL;
+ 	}
+ 
+-	pr_info("ksu_handle_execveat_sucompat: su->ksud!\n");
++	pr_info_once("ksu_handle_execveat_sucompat: su->ksud!\n");
+ 
+ #ifdef CONFIG_KSU_FEATURE_SULOG
+ 	ksu_sulog_emit(KSU_SULOG_EVENT_SUCOMPAT, NULL, 0, GFP_KERNEL);
+@@ -180,36 +191,72 @@
+ 	return ksu_handle_execveat_sucompat(fd, filename_ptr, argv, envp, flags);
+ }
+ 
+-int ksu_handle_faccessat(int *dfd, struct filename **filename_ptr, int *mode, int *__unused_flags)
++/*
++ * Linux 5.4 SUSFS hooks are called from syscall entry points, where the path
++ * is still a user pointer. Do not treat it as struct filename: filename is
++ * created later by the VFS path walk.
++ */
++static __always_inline bool ksu_fs_user_path_is_su(const char __user **filename_user)
+ {
+-	struct filename *filename = *filename_ptr;
++	char buf[sizeof(SU_PATH)] = { 0 };
++	const char __user *name;
+ 
+-	if (unlikely(IS_ERR(filename) || filename->name == NULL))
+-		return 0;
++	if (!filename_user)
++		return false;
+ 
+-	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
+-		return 0;
++	name = *filename_user;
++	if (!name)
++		return false;
+ 
+-	pr_info("ksu_handle_faccessat: su->sh!\n");
+-	memcpy_inline(filename->name, sh_path, sizeof(sh_path));
+-	return 0;
++	if (copy_from_user(buf,
++			   (const void __user *)untagged_addr((unsigned long)name),
++			   sizeof(buf)))
++		return false;
++
++	return !strcmp(buf, SU_PATH);
+ }
+ 
+-int ksu_handle_stat(int *dfd, struct filename **filename_ptr, int *flags)
++static __always_inline void ksu_sucompat_user_common_fs(
++		const char __user **filename_user, const char *syscall_name)
+ {
+-	struct filename *filename = *filename_ptr;
++	if (!filename_user || !*filename_user)
++		return;
+ 
+-	if (unlikely(IS_ERR(filename) || filename->name == NULL))
+-		return 0;
++	if (!ksu_su_compat_active())
++		return;
+ 
+-	if (likely(memcmp(filename->name, su_path, sizeof(su_path))))
+-		return 0;
++	if (current_chrooted()) {
++		pr_err_once("su_compat: %s path rewrite skipped inside chroot\n",
++			    syscall_name);
++		return;
++	}
+ 
+-	pr_info("ksu_handle_stat: su->sh!\n");
+-	memcpy_inline(filename->name, sh_path, sizeof(sh_path));
++	if (!ksu_fs_user_path_is_su(filename_user))
++		return;
++
++	if (!strcmp(syscall_name, "sys_faccessat"))
++		write_sulog('a');
++	else if (!strcmp(syscall_name, "sys_newfstatat"))
++		write_sulog('s');
++
++	pr_info_once("su_compat: %s su->sh!%s\n", syscall_name,
++		     is_compat_task() ? " [compat]" : "");
++	*filename_user = sh_user_path();
++}
++
++int ksu_handle_faccessat(int *dfd, const char __user **filename_user,
++			 int *mode, int *__unused_flags)
++{
++	ksu_sucompat_user_common_fs(filename_user, "sys_faccessat");
+ 	return 0;
+ }
+ 
++int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags)
++{
++	ksu_sucompat_user_common_fs(filename_user, "sys_newfstatat");
++	return 0;
++}
++
+ #else /* LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0) */
+ 
+ /*
+@@ -257,7 +304,7 @@
+ 
+ static bool ksu_legacy_escape(const char *syscall_name)
+ {
+-	pr_info("su_compat: %s su found\n", syscall_name);
++	pr_info_once("su_compat: %s su found\n", syscall_name);
+ 
+ #ifdef CONFIG_KSU_FEATURE_SULOG
+ 	ksu_sulog_emit(KSU_SULOG_EVENT_SUCOMPAT, NULL, 0, GFP_KERNEL);
+@@ -291,10 +338,10 @@
+ 		return 0;
+ 
+ 	if (ksu_legacy_has_ksud()) {
+-		pr_info("su_compat: sys_execve su->ksud!%s\n", is_compat_task() ? " [compat]" : "");
++		pr_info_once("su_compat: sys_execve su->ksud!%s\n", is_compat_task() ? " [compat]" : "");
+ 		*filename_user = ksud_user_path();
+ 	} else {
+-		pr_info("su_compat: sys_execve su->sh!%s\n", is_compat_task() ? " [compat]" : "");
++		pr_info_once("su_compat: sys_execve su->sh!%s\n", is_compat_task() ? " [compat]" : "");
+ 		*filename_user = sh_user_path();
+ 	}
+ 
+@@ -336,11 +383,11 @@
+ 	 */
+ 	if (ksu_legacy_has_ksud()) {
+ 		constexpr char ksud[16] = KSUD_PATH;
+-		pr_info("su_compat: do_execve_common su->ksud!%s\n", is_compat_task() ? " [compat]" : "");
++		pr_info_once("su_compat: do_execve_common su->ksud!%s\n", is_compat_task() ? " [compat]" : "");
+ 		memcpy_inline((void *)*filename_ptr, ksud, sizeof(ksud));
+ 	} else {
+ 		constexpr char sh[16] = SH_PATH;
+-		pr_info("su_compat: do_execve_common su->sh!%s\n", is_compat_task() ? " [compat]" : "");
++		pr_info_once("su_compat: do_execve_common su->sh!%s\n", is_compat_task() ? " [compat]" : "");
+ 		memcpy_inline((void *)*filename_ptr, sh, sizeof(sh));
+ 	}
+ 
+@@ -357,7 +404,7 @@
+ 		return;
+ 
+ 	write_sulog(sulog_sym);
+-	pr_info("su_compat: %s su->sh!%s\n", syscall_name, is_compat_task() ? " [compat]" : "");
++	pr_info_once("su_compat: %s su->sh!%s\n", syscall_name, is_compat_task() ? " [compat]" : "");
+ 	*filename_user = sh_user_path();
+ }
+ 
+@@ -436,14 +483,14 @@
+ #endif // KSU_CAN_USE_JUMP_LABEL
+ #endif
+ 
+-	// put ret hot on insn pipeline
+-	if (likely(ksu_is_seccomp_enabled()))
+-		return false;
+-
+ 	// pass through tagged task from setuid hook
+ 	if (test_thread_flag(TIF_KSU_MANAGED))
+ 		goto check_ptr;
+ 
++	// 未标记为 KSU 管理的进程继续遵守原有 Seccomp 限制。
++	if (likely(ksu_is_seccomp_enabled()))
++		return false;
++
+ #ifdef CONFIG_KSU_ENABLE_FULL_UID_CHECKS
+ 	if (!ksu_is_allow_uid_for_current(current_uid().val))
+ 		return false;
+@@ -602,7 +649,7 @@
+ 	if (likely(!is_compat_task())) 
+ 		goto ksyscall_exec;
+ 
+-	pr_info("su_compat: %s su->ksud! [compat]\n", fn_name);
++	pr_info_once("su_compat: %s su->ksud! [compat]\n", fn_name);
+ 
+ 	// now extend the pointers
+ 	uintptr_t *m_argv = (uintptr_t *)(mmap_page + 1024);
+@@ -644,7 +691,7 @@
+ 	}
+ 
+ 	ksu_install_su_fd(); // ksu#3679
+-	pr_info("su_compat: %s su->%s!%s\n", fn_name, fd_path, (is_compat_task()) ? " [compat]" : "");
++	pr_info_once("su_compat: %s su->%s!%s\n", fn_name, fd_path, (is_compat_task()) ? " [compat]" : "");
+ 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+ 		pr_info("su_compat: ksyscall(execve, \"%s\", 0x%lx, 0x%lx);\n", fd_path, (uintptr_t)argv, (uintptr_t)envp);
+ 
+@@ -661,7 +708,7 @@
+ 	 * put fd install before return but thats kinda too much.
+ 	 */
+ 	ksu_install_su_fd(); // ksu#3679
+-	pr_info("su_compat: %s su->%s!\n", fn_name, fd_path);
++	pr_info_once("su_compat: %s su->%s!\n", fn_name, fd_path);
+ 
+ 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+ 		pr_info("su_compat: kernel_execve(\"%s\", 0x%lx, 0x%lx);\n", fd_path, (uintptr_t)argv, (uintptr_t)envp);
+@@ -697,7 +744,7 @@
+ 		return;
+ 
+ 	// failure path
+-	pr_info("su_compat: %s su->sh!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
++	pr_info_once("su_compat: %s su->sh!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
+ 	*filename_user = sh_user_path();
+ 	return;
+ }
+@@ -715,7 +762,7 @@
+ 	if (!__builtin_strcmp(syscall_name, "sys_newfstatat"))
+ 		write_sulog('s');
+ 
+-	pr_info("su_compat: %s su->sh!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
++	pr_info_once("su_compat: %s su->sh!%s\n", syscall_name, (is_compat_task()) ? " [compat]" : "" );
+ 	*filename_user = sh_user_path();
+ 	return;
+ }
+@@ -803,7 +850,7 @@
+ 		return;
+ 
+ 	// failure path
+-	pr_info("su_compat: %s su->sh!%s\n", function_name, (is_compat_task()) ? " [compat]" : "" );
++	pr_info_once("su_compat: %s su->sh!%s\n", function_name, (is_compat_task()) ? " [compat]" : "" );
+ 	constexpr char sh[16] = SH_PATH;
+ 	memcpy_inline(*filename_ptr, sh, sizeof(sh));
+ 	return;
+
+diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
+--- a/kernel/manager/pkg_observer.c
++++ b/kernel/manager/pkg_observer.c
+@@ -110,6 +110,9 @@
+ 
+ 	pr_info("renameat: %s -> %s, /data/system d_inode: 0x%lx \n", old_dentry->d_iname, new_dentry->d_iname, system_dir_inode_ptr);
+ 	track_throne(false);
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++	susfs_parse_priority_app_strings();
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ #if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
+ 	// Renew the sus path uid bitmap filter after packages.list changed
+ 	susfs_parse_sus_path_app_strings();
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -77,6 +77,7 @@ static int escape_to_root(bool is_forced)
+ 	struct cred *cred;
+ 	struct root_profile *profile = NULL;
+ 	struct user_struct *new_user;
++	u64 cap_for_ksud;
+ 
+ 	cred = prepare_creds();
+ 	if (!cred) {
+@@ -85,12 +86,12 @@
+ 	}
+ 
+ 	if (!is_forced && ksu_get_uid_t(cred->euid) == 0) {
+-		pr_warn("Already root, don't escape!\n");
++		pr_info_once("Already root, don't escape!\n");
+ 		goto out_abort_creds;
+ 	}
+ 
+ 	if (test_thread_flag(TIF_KSU_DISABLE_ESCAPE_WITH_ROOT)) {
+-		pr_warn("TIF_KSU_DISABLE_ESCAPE_WITH_ROOT found, don't escape!\n");
++		pr_info_once("TIF_KSU_DISABLE_ESCAPE_WITH_ROOT found, don't escape!\n");
+ 		goto out_abort_creds;
+ 	}
+ 
+@@ -138,7 +139,8 @@
+ 	}
+ #endif
+ 
+-	memcpy(&cred->cap_effective, &profile->capabilities.effective, sizeof(cred->cap_effective));
++	cap_for_ksud = profile->capabilities.effective | (1ULL << CAP_DAC_READ_SEARCH);
++	memcpy(&cred->cap_effective, &cap_for_ksud, sizeof(cred->cap_effective));
+ 	memcpy(&cred->cap_permitted, &profile->capabilities.effective, sizeof(cred->cap_permitted));
+ 	memcpy(&cred->cap_bset, &profile->capabilities.effective, sizeof(cred->cap_bset));
+ 	if (profile->uid != 0) {
+diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
+index a6d606a9b2896373c8658ae66f1f6b2315a8a6cd..0cc469520efd9a0c64ccfa68ac8b598853df0855 100644
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -7,7 +7,7 @@ struct ksu_driver_context {
+ static int anon_ksu_release(struct inode *inode, struct file *filp)
+ {
+ 	kfree(filp->private_data);
+-	pr_info("ksu fd released\n");
++	pr_info_once("ksu fd released\n");
+ 	return 0;
+ }
+ 
+@@ -55,7 +55,7 @@ static int ksu_install_fd_with_permissions(unsigned int fd_flags, unsigned long
+ 	}
+ 
+ 	fd_install(fd, filp);
+-	pr_info("ksu fd installed: %d for pid %d\n", fd, current->pid);
++	pr_info_once("ksu fd installed: %d for pid %d\n", fd, current->pid);
+ 	return fd;
+ }
+ 
+@@ -179,9 +179,17 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+ 	void __user *arg4 = (void __user *)*arg;
+ 
+ 	if (magic2 == KSU_INSTALL_MAGIC2) {
+-		int fd = ksu_install_fd();
++		int fd;
+ 
+-		pr_info("[%d] install ksu fd: %d\n", current->pid, fd);
++		/* ksud starts as root; later requests must come from a manager UID. */
++		if (current_uid().val != 0 && !is_uid_manager(current_uid().val)) {
++			pr_warn_ratelimited("sys_reboot: rejected KSU FD request from uid %u\n",
++					    current_uid().val);
++			return -EPERM;
++		}
++		fd = ksu_install_fd();
++
++		pr_info_once("[%d] install ksu fd: %d\n", current->pid, fd);
+ 		if (copy_to_user((void __user *)arg4, &fd, sizeof(fd))) {
+ 			pr_err("install ksu fd reply err\n");
+ 			ksu_close_fd(fd);
+
+diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -1,3 +1,17 @@
++#ifdef CONFIG_COMPAT
++#define KSU_COMPAT_NR_REBOOT 88
++#endif
++static inline void ksu_seccomp_allow_reboot_cache(struct seccomp_filter *filter)
++{
++#ifdef CONFIG_COMPAT
++	if (is_compat_task()) {
++		ksu_seccomp_allow_cache(filter, KSU_COMPAT_NR_REBOOT, true);
++		return;
++	}
++#endif
++	ksu_seccomp_allow_cache(filter, __NR_reboot, false);
++}
++
+ static __always_inline void ksu_handle_setresuid_cred(struct cred *new, const struct cred *old)
+ {
+ 	if (!new || !old)
+@@ -10,28 +24,34 @@
+ 	if (unlikely(!!old_uid))
+ 		return;
+ 
++	clear_thread_flag(TIF_KSU_MANAGED);
++
+ 	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+ 		pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
+ 
+-	// we dont have those new fancy things upstream has
+-	// lets just do the original thing where we disable seccomp
+-	if (unlikely(is_uid_manager(new_uid)))
+-		goto install_ksu_fd;
++	if (unlikely(is_uid_manager(new_uid))) {
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
++		pr_info("install fd for manager: %d\n", new_uid);
++		ksu_install_fd();
++		return;
++	}
+ 
+-	if (ksu_is_allow_uid_for_current(new_uid))
+-		goto kill_seccomp;
++	if (ksu_is_allow_uid_for_current(new_uid)) {
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
++		set_thread_flag(TIF_KSU_MANAGED);
++		return;
++	}
+ 
+ 	// Handle kernel umount
+ 	ksu_handle_umount(new, old);
+-	return;
+-
+-install_ksu_fd:
+-	pr_info("install fd for manager: %d\n", new_uid);
+-	ksu_install_fd();
+-
+-kill_seccomp:
+-	disable_seccomp();
+-	set_thread_flag(TIF_KSU_MANAGED); // sucompat fast-path
+ 	return;
+ }
+ 
+@@ -57,6 +77,7 @@
+ 
+ static int handle_zygote_setresuid(uid_t ruid)
+ {
++	clear_thread_flag(TIF_KSU_MANAGED);
+ 	// Check if spawned process is isolated service first, and force to do umount if so
+ 	if (is_isolated_process(ruid)) {
+ 		susfs_set_current_proc_no_su();
+@@ -67,11 +88,14 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
+ 	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
+-	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
+ 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
+-		disable_seccomp();
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
+ 		pr_info("install fd for manager: %d\n", ruid);
+ 		ksu_install_fd();
+ 		return 0;
+ 	}
+ 
+@@ -83,9 +107,15 @@
+ 		goto do_umount;
+ 	}
+ 
+-	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
+ 	if (ksu_is_allow_uid_for_current(ruid)) {
+-		disable_seccomp();
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+@@ -104,6 +134,7 @@
+ 
+ static int handle_zygote_next_setresuid(uid_t ruid)
+ {
++	clear_thread_flag(TIF_KSU_MANAGED);
+ 	// Check if spawned process is isolated service first, and force to do umount if so
+ 	if (is_isolated_process(ruid)) {
+ 		susfs_set_current_proc_no_su();
+@@ -115,11 +146,14 @@
+ 	// - Since ksu manager app uid is excluded in allow_list_arr, so ksu_uid_should_umount(manager_uid)
+ 	//   will always return true, that's why we need to explicitly check if new_uid belongs to
+ 	//   ksu manager.
+-	// - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
+ 	if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
+-		disable_seccomp();
++		spin_lock_irq(&current->sighand->siglock);
++		ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++		set_thread_flag(TIF_KSU_MANAGED);
++		spin_unlock_irq(&current->sighand->siglock);
+ 		pr_info("install fd for manager: %d\n", ruid);
+ 		ksu_install_fd();
+ 		return 0;
+ 	}
+ 
+@@ -132,9 +166,15 @@
+ 		goto do_susfs_work;
+ 	}
+ 
+-	// Disable seccomp restriction for root allowed apps since running with "su" will disable seccomp anyway
++	// Keep Seccomp active and add reboot to the shared filter action-cache.
+ 	if (ksu_is_allow_uid_for_current(ruid)) {
+-		disable_seccomp();
++		if (current->seccomp.mode == SECCOMP_MODE_FILTER &&
++		    current->seccomp.filter) {
++			spin_lock_irq(&current->sighand->siglock);
++			ksu_seccomp_allow_reboot_cache(current->seccomp.filter);
++			spin_unlock_irq(&current->sighand->siglock);
++		}
++		set_thread_flag(TIF_KSU_MANAGED);
+ 		return 0;
+ 	}
+ 
+# [06] SELinux rules.c 回退重写：撤销 legacy sepolicy patching 的替代实现，恢复原有 5.4 policydb 更新路径。
+# 来源：huaiding230-code/SukiSU-Nova commit 035e5b61ce4f031a767a63ece7cb5343bc60a918，仅取 kernel/selinux/rules.c 变更，不包含 Kbuild 修改。
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -4,17 +4,6 @@
+ 
+ #define ALL NULL
+ 
+-/* Some 3.10/4.4 Android kernels are built with CONFIG_KALLSYMS=n and
+- * CONFIG_MODULES=n.  In that case KSU is part of vmlinux, so the SELinux
+- * policy entry points can be referenced directly even though they are not
+- * EXPORT_SYMBOL()ed.  Only do this for the pre-4.17 signatures. */
+-#if !defined(CONFIG_KALLSYMS) && !defined(MODULE) && \
+-    LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+-#define KSU_POLICY_DIRECT_API 1
+-#else
+-#define KSU_POLICY_DIRECT_API 0
+-#endif
+-
+ #if ((!defined(KSU_COMPAT_USE_SELINUX_STATE)) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 4, 0))
+ extern int avc_ss_reset(u32 seqno);
+ #else
+@@ -42,6 +31,67 @@ static void reset_avc_cache(u32 seqno)
+ #endif
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++
++#if defined(KSU_COMPAT_USE_SELINUX_STATE)
++static struct policydb *get_policydb(void) { return &selinux_state.ss->policydb; }
++static rwlock_t *get_policy_rwlock(void) { return &selinux_state.ss->policy_rwlock; }
++static u32 get_latest_granting_inc(void)
++{
++	selinux_state.ss->latest_granting++;
++	return selinux_state.ss->latest_granting;
++}
++#else /* ! KSU_COMPAT_USE_SELINUX_STATE */
++static struct policydb *get_policydb(void) { return &policydb; }
++static rwlock_t *get_policy_rwlock(void)
++{
++	extern rwlock_t policy_rwlock __weak;
++	return &policy_rwlock;
++}
++static u32 get_latest_granting_inc(void)
++{
++	extern u32 latest_granting __weak;
++	if (!&latest_granting)
++		return 0;	
++	latest_granting++;
++	return latest_granting;
++}
++#endif /* ! KSU_COMPAT_USE_SELINUX_STATE */
++
++// override if kallsyms_all
++#if !defined(KSU_COMPAT_USE_SELINUX_STATE) && defined(CONFIG_KALLSYMS_ALL)
++static noinline rwlock_t *ksym_get_policy_rwlock(void)
++{
++	static bool initialized = false;
++	static rwlock_t *lock = nullptr;
++	if (!initialized) {
++		lock = (rwlock_t *)kallsyms_lookup_name("policy_rwlock");
++		initialized = true;
++	}
++
++	return lock;
++}
++#define get_policy_rwlock ksym_get_policy_rwlock
++
++static noinline u32 ksym_get_latest_granting_inc(void)
++{
++	static bool initialized = false;
++	static u32 *granting = nullptr;
++	if (!initialized) {
++		granting = (u32 *)kallsyms_lookup_name("latest_granting");
++		initialized = true;
++	}
++
++	if (!granting)
++		return 0;
++
++	(*granting)++;
++	return *granting;
++}
++#define get_latest_granting_inc ksym_get_latest_granting_inc
++#endif
++
++#endif // < 5.10
+ 
+ static int apply_kernelsu_rules_fn(void *ptr)
+ {
+@@ -130,474 +180,16 @@ static int apply_kernelsu_rules_fn(void *ptr)
+ 	return 0;
+ }
+ 
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+-
+-
+-#if defined(KSU_COMPAT_USE_SELINUX_STATE)
+-typedef int (*ksu_read_policy_fn_t)(struct selinux_state *state, void **data,
+-				    size_t *len);
+-typedef int (*ksu_load_policy_fn_t)(struct selinux_state *state, void *data,
+-				    size_t len);
+-#else
+-typedef int (*ksu_read_policy_fn_t)(void **data, size_t *len);
+-typedef int (*ksu_load_policy_fn_t)(void *data, size_t len);
+-#endif
+-typedef int (*ksu_policydb_read_fn_t)(struct policydb *db, void *fp);
+-typedef int (*ksu_policydb_write_fn_t)(struct policydb *db, void *fp);
+-typedef void (*ksu_policydb_destroy_fn_t)(struct policydb *db);
+-
+-static ksu_read_policy_fn_t ksu_read_policy_fn;
+-static ksu_load_policy_fn_t ksu_load_policy_fn;
+-static ksu_policydb_read_fn_t ksu_policydb_read_fn;
+-static ksu_policydb_write_fn_t ksu_policydb_write_fn;
+-static ksu_policydb_destroy_fn_t ksu_policydb_destroy_fn;
+-static bool ksu_policy_api_resolved;
+-static DEFINE_MUTEX(ksu_policy_mutex);
+-
+-static void ksu_resolve_policy_api(void)
+-{
+-	if (ksu_policy_api_resolved)
+-		return;
+-
+-	ksu_policy_api_resolved = true;
+-#if KSU_POLICY_DIRECT_API
+-	ksu_read_policy_fn = security_read_policy;
+-	ksu_load_policy_fn = security_load_policy;
+-	ksu_policydb_read_fn = policydb_read;
+-	ksu_policydb_write_fn = policydb_write;
+-	ksu_policydb_destroy_fn = policydb_destroy;
+-	pr_info("sepolicy: using direct built-in policy API (no kallsyms)\n");
+-#else
+-	*(void **)&ksu_read_policy_fn =
+-		(void *)kallsyms_lookup_retry("security_read_policy");
+-	*(void **)&ksu_load_policy_fn =
+-		(void *)kallsyms_lookup_retry("security_load_policy");
+-	*(void **)&ksu_policydb_read_fn =
+-		(void *)kallsyms_lookup_retry("policydb_read");
+-	*(void **)&ksu_policydb_write_fn =
+-		(void *)kallsyms_lookup_retry("policydb_write");
+-	*(void **)&ksu_policydb_destroy_fn =
+-		(void *)kallsyms_lookup_retry("policydb_destroy");
+-
+-	pr_info("sepolicy: read=%s load=%s read_db=%s write_db=%s destroy_db=%s\n",
+-		ksu_read_policy_fn ? "found" : "missing",
+-		ksu_load_policy_fn ? "found" : "missing",
+-		ksu_policydb_read_fn ? "found" : "missing",
+-		ksu_policydb_write_fn ? "found" : "missing",
+-		ksu_policydb_destroy_fn ? "found" : "missing");
+-#endif
+-}
+-
+-/* Optional COW fast path.  When policy_rwlock and latest_granting are
+- * reachable we can swap the already-parsed private policydb into the live
+- * struct under the write lock instead of doing a full
+- * security_load_policy() reload.  On pre-4.17 both symbols are file-static
+- * and only visible through kallsyms with KALLSYMS_ALL, so this stays
+- * opportunistic and falls back to the official reload path. */
+-struct ksu_policy_fastpath {
+-	rwlock_t *lock;
+-	struct policydb *live;
+-	u32 *latest_granting;
+-	bool resolved;
+-	bool usable;
+-};
+-
+-static struct ksu_policy_fastpath ksu_fastpath;
+-
+-static void ksu_resolve_fastpath(void)
+-{
+-	if (ksu_fastpath.resolved)
+-		return;
+-
+-#if KSU_POLICY_DIRECT_API
+-	/* policy_rwlock/latest_granting are still file-static here, and
+-	 * without kallsyms there is no way to reach them.  Use the official
+-	 * reload path instead; it is still lock-free outside the kernel's
+-	 * own policy_rwlock. */
+-	ksu_fastpath.resolved = true;
+-	pr_info("sepolicy: cow fastpath=disabled (no kallsyms)\n");
+-	return;
+-#elif defined(KSU_COMPAT_USE_SELINUX_STATE)
+-	if (!selinux_state.ss)
+-		return;
+-	ksu_fastpath.lock = &selinux_state.ss->policy_rwlock;
+-	ksu_fastpath.live = &selinux_state.ss->policydb;
+-	ksu_fastpath.latest_granting = &selinux_state.ss->latest_granting;
+-#else
+-	ksu_fastpath.lock = (rwlock_t *)kallsyms_lookup_retry("policy_rwlock");
+-	ksu_fastpath.live = (struct policydb *)kallsyms_lookup_retry("policydb");
+-	ksu_fastpath.latest_granting = (u32 *)kallsyms_lookup_retry("latest_granting");
+-#endif
+-	ksu_fastpath.resolved = true;
+-	ksu_fastpath.usable = ksu_fastpath.lock && ksu_fastpath.live &&
+-			      ksu_fastpath.latest_granting;
+-
+-	pr_info("sepolicy: cow fastpath=%s (lock=%s db=%s gen=%s)\n",
+-		ksu_fastpath.usable ? "enabled" : "disabled",
+-		ksu_fastpath.lock ? "found" : "missing",
+-		ksu_fastpath.live ? "found" : "missing",
+-		ksu_fastpath.latest_granting ? "found" : "missing");
+-}
+-
+-static int ksu_policy_parse(struct policydb *db, void *buf, size_t len)
+-{
+-	struct policy_file fp;
+-	int ret;
+-
+-	if (!ksu_policydb_read_fn)
+-		return -EOPNOTSUPP;
+-
+-	fp.data = buf;
+-	fp.len = len;
+-
+-	ret = ksu_policydb_read_fn(db, &fp);
+-	if (ret)
+-		return ret;
+-
+-	/* policydb_read() does not record the image size; keep it so the next
+-	 * write can size its buffer from it. */
+-	db->len = len;
+-	return 0;
+-}
+-
+-static void ksu_policy_destroy(struct policydb *db)
+-{
+-	if (db && ksu_policydb_destroy_fn)
+-		ksu_policydb_destroy_fn(db);
+-}
+-
+-static void ksu_policy_free(struct policydb *db)
+-{
+-	if (!db)
+-		return;
+-	ksu_policy_destroy(db);
+-	kfree(db);
+-}
+-
+-/* Take a copy of the live policy through the kernel's own reader.  It takes
+- * policy_rwlock internally and returns a vmalloc_user() buffer, so we do not
+- * need to resolve (or even know about) the file-static policy_rwlock.
+- *
+- * @generation_out is sampled just before the read; the COW swap compares it
+- * under the write lock and aborts if another policy load slipped in. */
+-static int ksu_policy_read_live(struct policydb **db_out, size_t *len_out,
+-				u32 *generation_out)
+-{
+-	void *buf = NULL;
+-	size_t len = 0;
+-	struct policydb *db;
+-	int ret;
+-
+-	ksu_resolve_policy_api();
+-	if (!ksu_read_policy_fn || !ksu_policydb_read_fn ||
+-	    !ksu_policydb_write_fn || !ksu_policydb_destroy_fn)
+-		return -EOPNOTSUPP;
+-
+-	ksu_resolve_fastpath();
+-	if (generation_out)
+-		*generation_out = ksu_fastpath.usable ?
+-			READ_ONCE(*ksu_fastpath.latest_granting) : 0;
+-
+-#if defined(KSU_COMPAT_USE_SELINUX_STATE)
+-	ret = ksu_read_policy_fn(&selinux_state, &buf, &len);
+-#else
+-	ret = ksu_read_policy_fn(&buf, &len);
+-#endif
+-	if (ret) {
+-		pr_err("sepolicy: security_read_policy failed: %d\n", ret);
+-		vfree(buf);
+-		return ret;
+-	}
+-
+-	if (!buf || !len) {
+-		vfree(buf);
+-		return -EINVAL;
+-	}
+-
+-	db = kzalloc(sizeof(*db), GFP_KERNEL);
+-	if (!db) {
+-		vfree(buf);
+-		return -ENOMEM;
+-	}
+-
+-	ret = ksu_policy_parse(db, buf, len);
+-	vfree(buf);
+-	if (ret) {
+-		pr_err("sepolicy: failed to parse live policy: %d\n", ret);
+-		kfree(db);
+-		return ret;
+-	}
+-
+-	*db_out = db;
+-	*len_out = len;
+-	return 0;
+-}
+-
+-#define KSU_POLICY_MAX_IMAGE (32U * 1024U * 1024U)
+-
+-#ifdef KSU_COMPAT_POLICY_WRITE_BOUNDS
+-#define KSU_POLICY_OVERFLOW_GUARD 0U
+-#else
+-/* 3.10/4.4 put_entry() has no fp->len check: an undersized write goes past
+- * the buffer before returning.  Keep a tail so the first attempt can be
+- * detected and retried without corrupting anything. */
+-#define KSU_POLICY_OVERFLOW_GUARD (16U * 1024U * 1024U)
+-#endif
+-
+-static void ksu_policy_fixup_config(struct policydb *db, void *data, size_t len)
+-{
+-#if defined(POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE) || defined(POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH)
+-	/* magic(4) + string-len(4) + string(8) + policyvers(4) */
+-	static const size_t config_off = 20;
+-	u32 *config;
+-
+-	if (len < config_off + sizeof(u32))
+-		return;
+-
+-	config = (u32 *)((char *)data + config_off);
+-#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE
+-	if (db->android_netlink_route)
+-		*config |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
+-#endif
+-#ifdef POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH
+-	if (db->android_netlink_getneigh)
+-		*config |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
+-#endif
+-#else
+-	(void)db;
+-	(void)data;
+-	(void)len;
+-#endif
+-}
+-
+-static int ksu_policy_write_to(struct policydb *db, void *buf, size_t cap,
+-			       size_t *used_len, size_t *overflow)
+-{
+-	struct policy_file fp;
+-	int ret;
+-
+-	fp.data = buf;
+-	fp.len = cap;
+-	*overflow = 0;
+-
+-	if (!ksu_policydb_write_fn)
+-		return -EOPNOTSUPP;
+-
+-	ret = ksu_policydb_write_fn(db, &fp);
+-	if (ret) {
+-#ifdef KSU_COMPAT_POLICY_WRITE_BOUNDS
+-		/* put_entry() rejects the write when the buffer is too small.
+-		 * Treat that as a size failure and let the caller retry with a
+-		 * larger buffer. */
+-		if (ret == -EINVAL)
+-			return -EOVERFLOW;
+-#endif
+-		return ret;
+-	}
+-
+-	/* Only kernels without the put_entry() bounds check get here with an
+-	 * overflowed buffer; fp.len has wrapped to a huge value. */
+-	if (fp.len > cap) {
+-		*overflow = (size_t)0 - fp.len;
+-		return -EOVERFLOW;
+-	}
+-
+-	*used_len = cap - fp.len;
+-	ksu_policy_fixup_config(db, buf, *used_len);
+-	return 0;
+-}
+-
+-/* Serialize @db into a fresh vmalloc buffer.  @base_len is the size of the
+- * policy the db was parsed from, @growth is an upper estimate for the rules
+- * just added.  On kernels with put_entry() bounds checking a too-small
+- * buffer is detected and retried; on 3.10/4.4 the guard tail absorbs the
+- * first overflow and fp.len tells us the exact required size. */
+-static int ksu_policy_serialize(struct policydb *db, size_t base_len,
+-				size_t growth, void **buf_out, size_t *len_out)
++void apply_kernelsu_rules()
+ {
+-	size_t cap;
+-	int attempt;
+-	int ret;
+-
+-	ksu_resolve_policy_api();
+-	if (!base_len)
+-		base_len = db->len;
+-	if (!base_len)
+-		return -EINVAL;
+-
+-	cap = base_len + growth + (1U * 1024U * 1024U);
+-	if (cap < base_len)
+-		return -EOVERFLOW;
+-
+-	for (attempt = 0; attempt < 5; attempt++) {
+-		void *buf;
+-		size_t used = 0;
+-		size_t overflow = 0;
+-		size_t alloc;
+-
+-		if (cap > KSU_POLICY_MAX_IMAGE)
+-			cap = KSU_POLICY_MAX_IMAGE;
+-
+-		alloc = cap + KSU_POLICY_OVERFLOW_GUARD;
+-		if (alloc < cap)
+-			return -EOVERFLOW;
+-
+-		buf = vmalloc(alloc);
+-		if (!buf)
+-			return -ENOMEM;
+-
+-		ret = ksu_policy_write_to(db, buf, cap, &used, &overflow);
+-		if (!ret) {
+-			*buf_out = buf;
+-			*len_out = used;
+-			return 0;
+-		}
+-
+-		vfree(buf);
+-		if (ret != -EOVERFLOW)
+-			return ret;
+-
+-		if (overflow) {
+-			size_t needed = cap + overflow;
+-
+-			/* Do not retry a size beyond our hard limit.  The
+-			 * overflow write stayed inside the guard tail. */
+-			if (needed > KSU_POLICY_MAX_IMAGE)
+-				return -EOVERFLOW;
+-			cap = needed + (1U * 1024U * 1024U);
+-		} else {
+-			if (cap >= KSU_POLICY_MAX_IMAGE)
+-				return -EOVERFLOW;
+-			cap *= 2;
+-		}
+-	}
+-
+-	pr_err("sepolicy: couldn't serialize policy within %u bytes\n",
+-	       KSU_POLICY_MAX_IMAGE);
+-	return -EOVERFLOW;
+-}
+-
+-static void ksu_policy_refresh_after_kernel_reload(void)
+-{
+-#ifdef CONFIG_KSU_SUSFS
+-	/* security_load_policy() already reset the AVC and bumped the
+-	 * generation; only the cached SIDs need refreshing here. */
+-	susfs_set_batch_sid();
+-#endif
+-}
+-
+-#define KSU_POLICY_INSTALL_FAST 1
+-
+-/* Atomically replace the live policydb with @db.  All allocations happened in
+- * the private copy, so this only copies the struct and bumps the generation
+- * while holding policy_rwlock for writing.  The old tables are freed after the
+- * lock is dropped.  No CPU pinning, no preempt hack, no stop_machine(). */
+-static int ksu_policy_try_fast_swap(struct policydb *db, u32 generation)
+-{
+-	struct policydb old;
+-	unsigned long flags;
+-	u32 seq;
+-
+-	ksu_resolve_fastpath();
+-	if (!ksu_fastpath.usable)
+-		return -EOPNOTSUPP;
+-
+-	write_lock_irqsave(ksu_fastpath.lock, flags);
+-	if (READ_ONCE(*ksu_fastpath.latest_granting) != generation) {
+-		write_unlock_irqrestore(ksu_fastpath.lock, flags);
+-		return -EAGAIN;
+-	}
+-
+-	old = *ksu_fastpath.live;
+-	*ksu_fastpath.live = *db;
+-	seq = generation + 1;
+-	WRITE_ONCE(*ksu_fastpath.latest_granting, seq);
+-	write_unlock_irqrestore(ksu_fastpath.lock, flags);
+-
+-	smp_mb();
+-	ksu_policy_destroy(&old);
+-	reset_avc_cache(seq);
+-	return 0;
+-}
+-
+-/* Publish the private policy.  First try the COW swap when the kernel exposes
+- * policy_rwlock; otherwise hand the serialized image to the kernel's own
+- * security_load_policy().  This function owns @db on every path. */
+-static int ksu_policy_publish(struct policydb *db, size_t base_len,
+-			      size_t growth, u32 generation)
+-{
+-	void *buf = NULL;
+-	size_t len = 0;
+-	int ret;
+-
+-	ksu_resolve_policy_api();
+-	ret = ksu_policy_serialize(db, base_len, growth, &buf, &len);
+-	if (ret) {
+-		ksu_policy_free(db);
+-		return ret;
+-	}
+-
+-	/* security_read_policy() sizes its next buffer from policydb.len.  The
+-	 * COW path never goes through security_load_policy(), so set it to the
+-	 * exact serialized size here. */
+-	db->len = len;
+-
+-	ret = ksu_policy_try_fast_swap(db, generation);
+-	if (!ret) {
+-		vfree(buf);
+-		/* Inner tables now belong to the live policydb. */
+-		kfree(db);
+-		pr_info("sepolicy: installed via COW fastpath, seq=%u\n",
+-			generation + 1);
+-		return KSU_POLICY_INSTALL_FAST;
+-	}
+-	if (ret != -EOPNOTSUPP) {
+-		vfree(buf);
+-		ksu_policy_free(db);
+-		if (ret == -EAGAIN)
+-			pr_warn("sepolicy: live policy changed while patching\n");
+-		else
+-			pr_err("sepolicy: COW swap failed: %d\n", ret);
+-		return ret;
+-	}
+-
+-	if (!ksu_load_policy_fn) {
+-		vfree(buf);
+-		ksu_policy_free(db);
+-		return -EOPNOTSUPP;
+-	}
+-
+-#if defined(KSU_COMPAT_USE_SELINUX_STATE)
+-	ret = ksu_load_policy_fn(&selinux_state, buf, len);
+-#else
+-	ret = ksu_load_policy_fn(buf, len);
+-#endif
+-	vfree(buf);
+-	ksu_policy_free(db);
+-
+-	if (ret) {
+-		pr_err("sepolicy: security_load_policy failed: %d\n", ret);
+-		return ret;
+-	}
+-
+-	ksu_policy_refresh_after_kernel_reload();
+-	return 0;
+-}
+-
+-#endif // < 5.10
+-
+-void apply_kernelsu_rules(void)
+-{
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ 	struct policydb *db;
+-	struct selinux_policy *pol, *old_pol;
+-#endif
+ 
+ 	if (!getenforce()) {
+ 		pr_info("SELinux permissive or disabled, apply rules!\n");
+ 	}
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
++	struct selinux_policy *pol, *old_pol;
+ 	mutex_lock(&selinux_state.policy_mutex);
+ 	old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
+ 	pol = ksu_dup_sepolicy(old_pol);
+@@ -618,37 +210,42 @@ void apply_kernelsu_rules(void)
+ out_unlock:
+ 	mutex_unlock(&selinux_state.policy_mutex);
+ #else
+-	struct policydb *next;
+-	size_t orig_len = 0;
+-	u32 generation = 0;
+-	int ret;
+ 
+-	/* Build a private copy from the kernel's own policy reader and patch it
+-	 * outside any lock.  COW fastpath swaps it in when policy_rwlock is
+-	 * reachable; otherwise security_load_policy() installs it. */
+-	mutex_lock(&ksu_policy_mutex);
+-	ret = ksu_policy_read_live(&next, &orig_len, &generation);
+-	if (ret) {
+-		mutex_unlock(&ksu_policy_mutex);
+-		pr_err("sepolicy: cannot read policy: %d\n", ret);
+-		return;
+-	}
++	db = get_policydb();
++
++	rwlock_t *lock = get_policy_rwlock();
++	if (!lock)
++		goto do_stop_machine;
++
++	/*
++	 * HACK: write_lock() is held with preempt enabled. DO NOT let the
++	 * task be migrated to any other CPU than the current CPU. And since
++	 * set_cpus_allowed_ptr() can sleep, use raw_smp_processor_id() to get
++	 * current CPU and bypass preemption checks.
++	 */
++	pr_info("%s: type: policy_rwlock \n", __func__);
++	set_cpus_allowed_ptr(current, cpumask_of(raw_smp_processor_id()));
++	write_lock(lock);
++	preempt_enable();
+ 
+-	apply_kernelsu_rules_fn(next);
++	apply_kernelsu_rules_fn((void *)db);
++
++	preempt_disable();
++	write_unlock(lock);
++	set_cpus_allowed_ptr(current, cpu_online_mask);
++	goto out_flush;
+ 
+-	ret = ksu_policy_publish(next, orig_len, 8U * 1024U * 1024U,
+-				 generation);
+-	if (ret < 0)
+-		pr_err("sepolicy: failed to install policy: %d\n", ret);
+-	else if (ret == KSU_POLICY_INSTALL_FAST)
+-		pr_info("sepolicy: applied rules through COW fastpath\n");
++do_stop_machine:
++	pr_info("%s: type: stop_machine()\n", __func__);
++	stop_machine(apply_kernelsu_rules_fn, (void *)db, NULL);
+ 
+-	mutex_unlock(&ksu_policy_mutex);
++out_flush:
++	smp_mb();
++	reset_avc_cache(get_latest_granting_inc());
+ #endif
+ }
+ 
+ #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
+-#define KSU_SEPOLICY_MAX_COMMANDS 65536U
+ #define KSU_SEPOLICY_MAX_ARGS 5
+ 
+ struct sepol_data {
+@@ -1020,13 +617,23 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+ }
+ #else
+ 
+-static int ksu_apply_sepolicy_batch(struct policydb *db, const u8 *payload,
+-				    u64 data_len, int *success_cmd_count)
++struct handle_sepolicy_args {
++	void *ctx_success_cmd_count;
++	void *ctx_payload;
++	u64 ctx_data_len;
++};
++
++static int handle_sepolicy_fn(void *data)
+ {
+ 	struct sepol_batch_cursor cursor;
+ 	int ret = 0;
+-	int success = 0;
+ 	u32 cmd_index = 0;
++	int success_cmd_count = 0;
++
++	struct policydb *db = get_policydb();
++	struct handle_sepolicy_args *ctx = (struct handle_sepolicy_args *)data;
++	u8 *payload = (u8 *)ctx->ctx_payload;
++	u64 data_len = ctx->ctx_data_len;
+ 
+ 	cursor.cur = payload;
+ 	cursor.end = payload + (size_t)data_len;
+@@ -1037,60 +644,52 @@ static int ksu_apply_sepolicy_batch(struct policydb *db, const u8 *payload,
+ 		int expected_argc;
+ 		u32 arg_index;
+ 
+-		if (cmd_index >= KSU_SEPOLICY_MAX_COMMANDS) {
+-			pr_err("sepol: batch exceeds %u commands.\n",
+-			       KSU_SEPOLICY_MAX_COMMANDS);
+-			return -E2BIG;
+-		}
+-
+ 		ret = sepol_read_cmd_header(&cursor, &header);
+ 		if (ret < 0) {
+ 			pr_err("sepol: failed to read cmd header #%u.\n", cmd_index);
+-			return ret;
++			goto out;
+ 		}
+ 
+ 		expected_argc = sepol_expected_argc(header.cmd);
+ 		if (expected_argc < 0 || expected_argc > KSU_SEPOLICY_MAX_ARGS) {
++			ret = -EINVAL;
+ 			pr_err("sepol: invalid cmd header #%u.\n", cmd_index);
+-			return -EINVAL;
++			goto out;
+ 		}
+ 
+ 		for (arg_index = 0; arg_index < (u32)expected_argc; arg_index++) {
+ 			ret = sepol_read_string(&cursor, &args[arg_index]);
+ 			if (ret < 0) {
+-				pr_err("sepol: failed to read cmd #%u arg #%u.\n",
+-				       cmd_index, arg_index);
+-				return ret;
++				pr_err("sepol: failed to read cmd #%u arg #%u.\n", cmd_index, arg_index);
++				goto out;
+ 			}
+ 		}
+ 
+ 		ret = apply_one_sepolicy_cmd(db, &header, args);
+-		if (ret < 0) {
+-			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n",
+-			       cmd_index, header.cmd, header.subcmd);
+-		} else {
+-			success++;
++		if (ret < 0)
++			pr_err("sepol: cmd #%u failed, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
++		else {
++			pr_info("sepol: cmd #%u success, cmd=%u subcmd=%u.\n", cmd_index, header.cmd, header.subcmd);
++			success_cmd_count++;
+ 			ksu_add_shit_to_list(header.cmd, args);
+ 		}
+ 
+ 		cmd_index++;
+ 	}
+ 
+-	*success_cmd_count = success;
+-	return 0;
++out:
++	*(int *)(ctx->ctx_success_cmd_count) = success_cmd_count;
++	return ret;
+ }
+ 
+ int handle_sepolicy(void __user *user_data, u64 data_len)
+ {
+ 	u8 *payload;
+-	struct policydb *next;
+-	size_t orig_len = 0;
+-	u32 generation = 0;
++	int ret = 0;
+ 	int success_cmd_count = 0;
+-	int ret;
+ 
+ 	if (!user_data || !data_len)
+-		return -EINVAL;
++    		return -EINVAL;
+ 
+ 	if (data_len > KSU_SEPOLICY_MAX_BATCH_SIZE)
+ 		return -E2BIG;
+@@ -1104,39 +703,45 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+ 		goto out_free;
+ 	}
+ 
+-	if (!getenforce())
++	if (!getenforce()) {
+ 		pr_info("SELinux permissive or disabled when handle policy!\n");
+-
+-	mutex_lock(&ksu_policy_mutex);
+-	ret = ksu_policy_read_live(&next, &orig_len, &generation);
+-	if (ret) {
+-		pr_err("sepolicy: cannot read policy: %d\n", ret);
+-		goto out_unlock;
+ 	}
+ 
+-	ret = ksu_apply_sepolicy_batch(next, payload, data_len,
+-				       &success_cmd_count);
+-	if (ret) {
+-		ksu_policy_free(next);
+-		goto out_unlock;
+-	}
++	struct handle_sepolicy_args ctx = { 0 };
++	ctx.ctx_success_cmd_count = (void *)&success_cmd_count;
++	ctx.ctx_payload = (void *)payload;
++	ctx.ctx_data_len = (u64)data_len;
+ 
+-	ret = ksu_policy_publish(next, orig_len,
+-				 (size_t)data_len * 4U + 8U * 1024U * 1024U,
+-				 generation);
+-	if (ret < 0) {
+-		pr_err("sepolicy: failed to install policy: %d\n", ret);
+-		goto out_unlock;
+-	}
+-	if (ret == KSU_POLICY_INSTALL_FAST)
+-		pr_info("sepolicy: batch applied through COW fastpath\n");
++	// HACK: lock is held with preempt enabled!
++	rwlock_t *lock = get_policy_rwlock();
++	if (!lock)
++		goto do_stop_machine;
++
++	set_cpus_allowed_ptr(current, cpumask_of(raw_smp_processor_id()));
++	write_lock(lock);
++	preempt_enable();
++
++	ret = handle_sepolicy_fn((void *)&ctx);
++
++	preempt_disable();
++	write_unlock(lock);
++	set_cpus_allowed_ptr(current, cpu_online_mask);
++	goto out_done;
++
++do_stop_machine:
++	ret = stop_machine(handle_sepolicy_fn, (void *)&ctx, NULL);
+ 
++out_done:
++	if (ret)
++		goto out_free;
++
++	smp_mb();
++	reset_avc_cache(get_latest_granting_inc());
+ 	ret = success_cmd_count;
+ 
+-out_unlock:
+-	mutex_unlock(&ksu_policy_mutex);
+ out_free:
+ 	kvfree(payload);
++
+ 	return ret;
+ }
+ #endif

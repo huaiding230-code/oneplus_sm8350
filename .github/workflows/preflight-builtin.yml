@@ -1,0 +1,91 @@
+name: preflight-builtin.yml
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-24.0
+    paths:
+      - 'lemonadep.kernel.patch'
+      - 'lemonadep.sukisu.patch'
+      - '.github/workflows/lemonadep.builtin.yml'
+      - '.github/workflows/preflight-builtin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Check Linux 5.4 builtin patches
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: "1. Checkout Patch Repository"
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: "2. Checkout Linux 5.4 Kernel Source"
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: LineageOS/android_kernel_oneplus_sm8350
+          ref: lineage-24.0
+          path: kernel_source
+          fetch-depth: 1
+
+      - name: "3. Apply Linux 5.4 kernel patch"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kernel_source"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+          patch --batch --forward --fuzz=0 -p1 < "$GITHUB_WORKSPACE/lemonadep.kernel.patch"
+
+      - name: "4. Checkout ShirkNeko SukiSU builtin"
+        run: |
+          set -euo pipefail
+          KSU="${GITHUB_WORKSPACE}/kernel_source/KernelSU"
+          KSU_COMMIT="5803ed42d1076c18fd4a9a2f8affa24a5fd0876a"
+          KSU_SOURCES=(
+            "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+            "https://codeberg.org/ShirkNeko/SukiSU.git"
+          )
+          git init -q "$KSU"
+          FETCHED=false
+          for KSU_SOURCE in "${KSU_SOURCES[@]}"; do
+            echo "Trying SukiSU source: $KSU_SOURCE"
+            if git -C "$KSU" fetch --quiet --no-tags --depth=1 "$KSU_SOURCE" "$KSU_COMMIT"; then
+              FETCHED_COMMIT="$(git -C "$KSU" rev-parse FETCH_HEAD)"
+              if [[ "$FETCHED_COMMIT" == "$KSU_COMMIT" ]]; then
+                git -C "$KSU" checkout --quiet --detach FETCH_HEAD
+                echo "Using SukiSU commit $KSU_COMMIT from $KSU_SOURCE"
+                FETCHED=true
+                break
+              fi
+              echo "Fetched unexpected commit $FETCHED_COMMIT from $KSU_SOURCE"
+            else
+              echo "SukiSU source failed: $KSU_SOURCE"
+            fi
+          done
+          if [[ "$FETCHED" != true ]]; then
+            echo "::error::Unable to fetch pinned SukiSU commit $KSU_COMMIT from either source."
+            exit 1
+          fi
+
+      - name: "5. Apply SukiSU Linux 5.4 patch and integrate Kbuild"
+        run: |
+          set -euo pipefail
+          KERNEL="$GITHUB_WORKSPACE/kernel_source"
+          KSU="$KERNEL/KernelSU"
+          PATCH="$GITHUB_WORKSPACE/lemonadep.sukisu.patch"
+          cd "$KSU"
+          patch --dry-run --batch --forward --fuzz=0 -p1 < "$PATCH"
+          patch --batch --forward --fuzz=0 -p1 < "$PATCH"
+          cd "$KERNEL"
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+      - name: "6. Preflight Result"
+        run: echo "Linux 5.4 kernel patch and official SukiSU builtin patch applied successfully."
