@@ -1,6 +1,10 @@
 name: lemonadep.builtin-nova.yml
 
 on:
+  push:
+    branches: [lineage-24.0]
+    paths:
+      - .github/workflows/lemonadep.builtin-nova.yml
   workflow_dispatch:
 
 jobs:
@@ -95,7 +99,7 @@ jobs:
           git clone https://github.com/huaiding230-code/AnyKernel3.git AnyKernel3
           git -C AnyKernel3 checkout --detach 9d442ac77bb570fe208cf381a8df17cab3993316
           cp "${GITHUB_WORKSPACE}/out/arch/arm64/boot/Image" AnyKernel3/Image
-          sed -i 's/^kernel[.]string=.*/kernel.string=Custom SukiSU-Nova builtin + SUSFS Linux 5.4 for OnePlus 9 / 9 Pro/' AnyKernel3/anykernel.sh
+          sed -i 's|^kernel[.]string=.*|kernel.string=Custom SukiSU-Nova builtin + SUSFS Linux 5.4 for OnePlus 9 / 9 Pro|' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r9 "${GITHUB_WORKSPACE}/SukiSU-SUSFS-Lineage-OP9-Series.zip" * -x README.md '*placeholder'
 
