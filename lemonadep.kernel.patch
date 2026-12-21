@@ -2337,7 +2337,6 @@ new file mode 100644
 +}
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
-+/* enable_log */
 +
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
@@ -3128,7 +3127,6 @@ new file mode 100644
 +};
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
-+/* enable_log */
 +
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
@@ -3203,7 +3201,6 @@ new file mode 100644
 +void susfs_spoof_uname(struct new_utsname* tmp);
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
-+/* enable_log */
 +
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG

@@ -277,6 +277,10 @@ def prune_patch(source: str) -> str:
                 r"^\+#define CMD_SUSFS_ENABLE_LOG\b",
                 r"^\+#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\b"])
 
+        if path in ("fs/susfs.c", "include/linux/susfs.h"):
+            section = remove_lines(
+                section, [r"^\+/\* enable_log \*/$"])
+
         if path in ("block/ioprio.c", "kernel/sys.c"):
             section = remove_added_if_blocks(
                 section, "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER")
