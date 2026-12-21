@@ -12,11 +12,12 @@
 # [05] 开放重定向支持：在路径解析、open、O_PATH、readlink 等路径按规则重定向。
 # [06] 欺骗 uname 支持：伪装 uname 返回的 Kernel Release 和 Kernel Version。
 # [07] 欺骗 Cmdline：向 /proc/cmdline 返回自定义启动参数，对读取该接口的所有进程生效。
-# [08] 隐藏 KSU SuSFS 符号：在 /proc/kallsyms 输出阶段过滤 KSU/SUSFS 符号。
-# [09] 隐藏 SELinux 修改：接入 SELinux status/selinuxfs 状态伪装及相关策略处理。
-# [10] 传统 SU 命令支持：在 execveat、faccessat、newfstatat 等入口接入 SuCompat。
-# [11] Seccomp 状态：提供 native/compat action-cache 接口，配合 TIF_KSU_MANAGED 标记。
-# [12] 内核辅助接口：接入 init.rc、vfs_fstat、input_event、reboot、setresuid；ZRAM 默认使用 LZ4。
+# [08] 日志记录支持：控制 SUSFS 内核日志。
+# [09] 隐藏 KSU SuSFS 符号：在 /proc/kallsyms 输出阶段过滤 KSU/SUSFS 符号。
+# [10] 隐藏 SELinux 修改：接入 SELinux status/selinuxfs 状态伪装及相关策略处理。
+# [11] 传统 SU 命令支持：在 execveat、faccessat、newfstatat 等入口接入 SuCompat。
+# [12] Seccomp 状态：提供 native/compat action-cache 接口，配合 TIF_KSU_MANAGED 标记。
+# [13] 内核辅助接口：接入 init.rc、vfs_fstat、input_event、reboot、setresuid；ZRAM 默认使用 LZ4。
 #
 # 与 Linux 5.10 Android 12 SUSFS 适配基线的差异
 # [01] Cmdline：5.10 基线接入 bootconfig.c；本 5.4 适配接入 cmdline.c，沿用上游配置名但不添加 bootconfig 接口。
@@ -1401,7 +1402,7 @@ diff --git a/fs/susfs.c b/fs/susfs.c
 new file mode 100644
 --- /dev/null
 +++ b/fs/susfs.c
-@@ -0,0 +1,1648 @@
+@@ -0,0 +1,1687 @@
 +#include <linux/version.h>
 +#include <linux/cred.h>
 +#include <linux/fs.h>
@@ -1442,10 +1443,18 @@ new file mode 100644
 +extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
 +extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
 +
-+#define SUSFS_LOGI(fmt, ...)
-+#define SUSFS_LOGE(fmt, ...)
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
++#define SUSFS_LOGI(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#define SUSFS_LOGE(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#define SUSFS_LOGI_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#define SUSFS_LOGE_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err_ratelimited("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
++#else
++#define SUSFS_LOGI(fmt, ...) 
++#define SUSFS_LOGE(fmt, ...) 
 +#define SUSFS_LOGI_RL(fmt, ...)
 +#define SUSFS_LOGE_RL(fmt, ...)
++#endif
 +
 +/* selinux hide */
 +static DEFINE_MUTEX(susfs_mutex_lock_sus_type);
@@ -2338,6 +2347,32 @@ new file mode 100644
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
 +
++/* enable_log */
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++void susfs_enable_log(void __user **user_info) {
++	struct st_susfs_log info = {0};
++
++	if (copy_from_user(&info, (struct st_susfs_log __user*)*user_info, sizeof(info))) {
++		info.err = -EFAULT;
++		goto out_copy_to_user;
++	}
++
++	if (info.enabled) {
++		static_branch_enable(&susfs_is_log_enabled);
++		pr_info("susfs: enable logging to kernel");
++	} else {
++		static_branch_disable(&susfs_is_log_enabled);
++		pr_info("susfs: disable logging to kernel");
++	}
++
++	info.err = 0;
++out_copy_to_user:
++	if (copy_to_user(&((struct st_susfs_log __user*)*user_info)->err, &info.err, sizeof(info.err))) {
++		info.err = -EFAULT;
++	}
++	SUSFS_LOGI("CMD_SUSFS_ENABLE_LOG -> ret: %d\n", info.err);
++}
++#endif // #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 +static char *fake_cmdline_or_bootconfig = NULL;
@@ -2756,6 +2791,11 @@ new file mode 100644
 +	if (info->err) goto out_copy_to_user;
 +	buf_ptr = info->enabled_features + copied_size;
 +#endif
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_ENABLE_LOG\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
++	if (info->err) goto out_copy_to_user;
++	buf_ptr = info->enabled_features + copied_size;
++#endif
 +#ifdef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
 +	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
 +	if (info->err) goto out_copy_to_user;
@@ -3054,7 +3094,7 @@ diff --git a/include/linux/susfs.h b/include/linux/susfs.h
 new file mode 100644
 --- /dev/null
 +++ b/include/linux/susfs.h
-@@ -0,0 +0,171 @@
+@@ -0,0 +1,182 @@
 +#ifndef KSU_SUSFS_H
 +#define KSU_SUSFS_H
 +
@@ -3128,6 +3168,13 @@ new file mode 100644
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
 +
++/* enable_log */
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++struct st_susfs_log {
++	bool                                    enabled;
++	int                                     err;
++};
++#endif // #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 +struct st_susfs_spoof_cmdline_or_bootconfig {
@@ -3202,6 +3249,10 @@ new file mode 100644
 +#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
 +
 +
++/* enable_log */
++#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
++void susfs_enable_log(void __user **user_info);
++#endif // #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
 +/* spoof_cmdline_or_bootconfig */
 +#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 +void susfs_set_cmdline_or_bootconfig(void __user **user_info);
@@ -3235,7 +3286,7 @@ diff --git a/include/linux/susfs_def.h b/include/linux/susfs_def.h
 new file mode 100644
 --- /dev/null
 +++ b/include/linux/susfs_def.h
-@@ -0,0 +0,155 @@
+@@ -0,0 +1,156 @@
 +#ifndef KSU_SUSFS_DEF_H
 +#define KSU_SUSFS_DEF_H
 +
@@ -3259,6 +3310,7 @@ new file mode 100644
 +#define CMD_SUSFS_UMOUNT_FOR_ZYGOTE_ISO_SERVICE 0x55562 /* deprecated */
 +#define CMD_SUSFS_ADD_TRY_UMOUNT 0x55580 /* deprecated */
 +#define CMD_SUSFS_SET_UNAME 0x55590
++#define CMD_SUSFS_ENABLE_LOG 0x555a0
 +#define CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG 0x555b0
 +#define CMD_SUSFS_ADD_OPEN_REDIRECT 0x555c0
 +#define CMD_SUSFS_SHOW_VERSION 0x555e1
