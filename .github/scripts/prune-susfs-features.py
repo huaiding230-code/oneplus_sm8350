@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prune disabled SUSFS map, kstat, priority UID, logging, and AVC spoof features."""
+"""Prune disabled SUSFS map, kstat, priority UID, and AVC spoof features."""
 from __future__ import annotations
 import re
 import sys
@@ -72,7 +72,7 @@ def clean_header(text: str) -> str:
             elif not compatibility and number >= 7:
                 number -= 2
             if re.search(
-                r"优先级 UID 过滤|日志记录支持|SUSFS 日志|AVC 日志欺骗",
+                r"优先级 UID 过滤|AVC 日志欺骗",
                 desc,
                 re.IGNORECASE,
             ):
@@ -84,28 +84,6 @@ def clean_header(text: str) -> str:
                 line = line.replace("UID 过滤", "路径 UID 过滤")
         output.append(line)
     return "\n".join(output)
-
-
-def disable_susfs_log_macros(section: str) -> str:
-    lines = section.splitlines()
-    start = None
-    for i, line in enumerate(lines):
-        if (line == "+#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG"
-                and any("DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled)" in item
-                        for item in lines[i + 1:i + 5])):
-            start = i
-            break
-    if start is None:
-        raise ValueError("Cannot find SUSFS logging macro block")
-    else_line = lines.index("+#else", start)
-    end_line = lines.index("+#endif", else_line)
-    lines[start:end_line + 1] = [
-        "+#define SUSFS_LOGI(fmt, ...)",
-        "+#define SUSFS_LOGE(fmt, ...)",
-        "+#define SUSFS_LOGI_RL(fmt, ...)",
-        "+#define SUSFS_LOGE_RL(fmt, ...)",
-    ]
-    return "\n".join(lines)
 
 
 def remove_range_keep_end(section: str, start: str, end: str) -> str:
@@ -232,7 +210,6 @@ def prune_patch(source: str) -> str:
                 r"^\+#define CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY\b",
                 r"^\+#define CMD_SUSFS_ADD_SUS_MAP\b",
                 r"^\+#define CMD_SUSFS_SET_PRIORITY_UID_FILTER\b",
-                r"^\+#define CMD_SUSFS_ENABLE_LOG\b",
                 r"^\+#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\b",
                 r"^\+#define AS_FLAGS_SUS_KSTAT\b",
                 r"^\+#define AS_FLAGS_SUS_MAP\b",
@@ -258,15 +235,10 @@ def prune_patch(source: str) -> str:
                 section, "CONFIG_KSU_SUSFS_SUS_MAP")
 
         if path == "fs/susfs.c":
-            section = disable_susfs_log_macros(section)
-            section = remove_added_if_blocks(
-                section, "CONFIG_KSU_SUSFS_ENABLE_LOG")
             section = remove_range_keep_end(
                 section, "+/* susfs avc log spoofing */",
                 "+/* get susfs enabled features */")
         elif path == "include/linux/susfs.h":
-            section = remove_added_if_blocks(
-                section, "CONFIG_KSU_SUSFS_ENABLE_LOG")
             section = remove_range_keep_end(
                 section, "+/* avc log spoofing */",
                 "+/* get enabled features */")
@@ -279,7 +251,7 @@ def prune_patch(source: str) -> str:
 
         if path in ("fs/susfs.c", "include/linux/susfs.h"):
             section = remove_lines(
-                section, [r"^\+/\* enable_log \*/$"])
+                section, [])
 
         if path in ("block/ioprio.c", "kernel/sys.c"):
             section = remove_added_if_blocks(
