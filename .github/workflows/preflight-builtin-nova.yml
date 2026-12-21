@@ -45,8 +45,8 @@ jobs:
       - name: "4. Checkout SukiSU-Nova builtin"
         uses: actions/checkout@v7.0.1
         with:
-          repository: shs-sssh/SukiSU-Nova
-          ref: builtin-lemonadep-lineage24
+          repository: huaiding230-code/SukiSU-Nova
+          ref: builtin
           path: kernel_source/KernelSU
           fetch-depth: 1
 
