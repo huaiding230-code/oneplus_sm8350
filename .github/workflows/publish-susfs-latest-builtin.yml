@@ -40,6 +40,11 @@ jobs:
           grep -Fq 'static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);' "$PATCH"
           grep -Fq 'h *= 0x85ebca6b;' "$PATCH"
 
+      - name: Remove unsupported SUSFS map and kstat features
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/prune-susfs-features.py tested-patches/lemonadep.kernel-new.patch
+
       - name: Checkout clean Linux 5.4 source for zero-fuzz preflight
         uses: actions/checkout@v7.0.1
         with:
@@ -85,7 +90,7 @@ jobs:
           KERNEL_HEADER="$(mktemp)"
           {
             echo "# 一加 9 Pro（lemonadep）/ LineageOS 24.0（Android 17）/ Linux 5.4 内核补丁"
-            echo "# 本补丁集成 KernelSU 与 SUSFS：SUS_PATH、SUS_MOUNT、SUS_MAP、SUS_KSTAT、OPEN_REDIRECT、优先级 UID 过滤。"
+            echo "# 本补丁集成 KernelSU 与 SUSFS：SUS_PATH、SUS_MOUNT、OPEN_REDIRECT、优先级 UID 过滤；不包含 SUS_MAP / SUS_KSTAT。"
             echo "# 同时包含 VFS/procfs/SELinux 适配、uname/cmdline/bootconfig 伪装、KSU 内核钩子及 Seccomp reboot FD 握手缓存。"
             echo "# 还包含 QRTR/GLINK 待机唤醒策略调整、bootconfig 支持、zRAM LZ4 默认压缩等补丁内改动。"
             echo "# 具体改动以本文件后续 diff 为准；运行时功能仍受内核配置和管理器设置控制。"
