@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove Priority UID Filter, SUS_MAP, and SUS_KSTAT from Linux 5.4 kernel patches."""
+"""Prune disabled SUSFS map, kstat, priority UID, logging, and AVC spoof features."""
 from __future__ import annotations
 import re
 import sys
@@ -48,12 +48,12 @@ def remove_lines(text: str, patterns: list[str]) -> str:
 
 def clean_header(text: str) -> str:
     compatibility = False
-    priority_removed_number = None
+    removed_feature_numbers = []
     output = []
     for line in text.splitlines():
         if line.startswith("# 与 Linux 5.10"):
             compatibility = True
-            priority_removed_number = None
+            removed_feature_numbers = []
         if re.match(r"^# \[\d+\] SuS Kstat 支持", line):
             continue
         if re.match(r"^# \[\d+\] SUS Map 支持", line):
@@ -62,24 +62,61 @@ def clean_header(text: str) -> str:
             continue
         if line.startswith("# [06] 其余路径、挂载、Kstat、Map、"):
             line = line.replace("Kstat、Map、", "")
-        priority_match = re.match(r"^# \[(\d+)\] 优先级 UID 过滤", line)
-        if priority_match:
-            if not compatibility:
-                priority_removed_number = int(priority_match.group(1))
-            continue
         match = re.match(r"^# \[(\d+)\](.*)$", line)
         if match:
             original_number = int(match.group(1))
+            desc = match.group(2)
             number = original_number
             if compatibility and number >= 5:
                 number -= 1
             elif not compatibility and number >= 7:
                 number -= 2
-            if priority_removed_number is not None and original_number > priority_removed_number:
-                number -= 1
-            line = f"# [{number:02d}]{match.group(2)}"
+            if re.search(
+                r"优先级 UID 过滤|日志记录支持|SUSFS 日志|AVC 日志欺骗",
+                desc,
+                re.IGNORECASE,
+            ):
+                removed_feature_numbers.append(number)
+                continue
+            number -= sum(1 for removed in removed_feature_numbers if removed < number)
+            line = f"# [{number:02d}]{desc}"
+            if compatibility and "其余路径、挂载、" in desc and "UID 过滤" in desc:
+                line = line.replace("UID 过滤", "路径 UID 过滤")
         output.append(line)
     return "\n".join(output)
+
+
+def disable_susfs_log_macros(section: str) -> str:
+    lines = section.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if (line == "+#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG"
+                and any("DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled)" in item
+                        for item in lines[i + 1:i + 5])):
+            start = i
+            break
+    if start is None:
+        raise ValueError("Cannot find SUSFS logging macro block")
+    else_line = lines.index("+#else", start)
+    end_line = lines.index("+#endif", else_line)
+    lines[start:end_line + 1] = [
+        "+#define SUSFS_LOGI(fmt, ...)",
+        "+#define SUSFS_LOGE(fmt, ...)",
+        "+#define SUSFS_LOGI_RL(fmt, ...)",
+        "+#define SUSFS_LOGE_RL(fmt, ...)",
+    ]
+    return "\n".join(lines)
+
+
+def remove_range_keep_end(section: str, start: str, end: str) -> str:
+    lines = section.splitlines()
+    try:
+        first = lines.index(start)
+        last = lines.index(end, first + 1)
+    except ValueError as exc:
+        raise ValueError(f"Missing patch marker: {exc}") from exc
+    del lines[first:last]
+    return "\n".join(lines)
 
 def clean_stat_getattr(section: str) -> str:
     lines = section.splitlines()
@@ -195,6 +232,8 @@ def prune_patch(source: str) -> str:
                 r"^\+#define CMD_SUSFS_ADD_SUS_KSTAT_STATICALLY\b",
                 r"^\+#define CMD_SUSFS_ADD_SUS_MAP\b",
                 r"^\+#define CMD_SUSFS_SET_PRIORITY_UID_FILTER\b",
+                r"^\+#define CMD_SUSFS_ENABLE_LOG\b",
+                r"^\+#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\b",
                 r"^\+#define AS_FLAGS_SUS_KSTAT\b",
                 r"^\+#define AS_FLAGS_SUS_MAP\b",
                 r"^\+#define STATX_SUS_KSTAT\b",
@@ -218,6 +257,26 @@ def prune_patch(source: str) -> str:
             section = remove_added_if_blocks(
                 section, "CONFIG_KSU_SUSFS_SUS_MAP")
 
+        if path == "fs/susfs.c":
+            section = disable_susfs_log_macros(section)
+            section = remove_added_if_blocks(
+                section, "CONFIG_KSU_SUSFS_ENABLE_LOG")
+            section = remove_range_keep_end(
+                section, "+/* susfs avc log spoofing */",
+                "+/* get susfs enabled features */")
+        elif path == "include/linux/susfs.h":
+            section = remove_added_if_blocks(
+                section, "CONFIG_KSU_SUSFS_ENABLE_LOG")
+            section = remove_range_keep_end(
+                section, "+/* avc log spoofing */",
+                "+/* get enabled features */")
+            section = remove_lines(
+                section, [r"^\+void susfs_set_avc_log_spoofing\(void __user \*\*user_info\);$"])
+        elif path == "include/linux/susfs_def.h":
+            section = remove_lines(section, [
+                r"^\+#define CMD_SUSFS_ENABLE_LOG\b",
+                r"^\+#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING\b"])
+
         if path in ("block/ioprio.c", "kernel/sys.c"):
             section = remove_added_if_blocks(
                 section, "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER")
@@ -229,67 +288,13 @@ def prune_patch(source: str) -> str:
     result = "".join(output)
     return result if result.endswith("\n") else result + "\n"
 
-def clean_sukisu_header(text: str) -> str:
-    lines = text.splitlines()
-    output = []
-    removed_items = 0
-    for line in lines:
-        match = re.match(r"^# \[(\d+)\](.*)$", line)
-        if not match:
-            removed_items = 0
-            if re.search(r"优先级\s*UID|priority\s+uid", line, re.IGNORECASE):
-                continue
-            output.append(line)
-            continue
-        if re.search(r"优先级\s*UID|priority\s+uid", match.group(2), re.IGNORECASE):
-            removed_items += 1
-            continue
-        number = max(1, int(match.group(1)) - removed_items)
-        output.append(f"# [{number:02d}]{match.group(2)}")
-    return "\n".join(output)
-
-
-def prune_sukisu_patch(source: str) -> str:
-    sections = re.split(r"(?=^diff --git )", source, flags=re.MULTILINE)
-    output = [clean_sukisu_header(sections[0])]
-    for section in sections[1:]:
-        match = re.match(r"^diff --git a/(.+?) b/", section)
-        path = match.group(1) if match else ""
-        if path == "kernel/manager/pkg_observer.c":
-            section = remove_added_if_blocks(
-                section, "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER")
-        section = recalculate_hunks(section)
-        if (re.search(r"^@@ ", section, re.MULTILINE)
-                and re.search(r"^[+-][^+-]", section, re.MULTILINE)):
-            output.append(section)
-    result = "".join(output)
-    forbidden = re.compile(
-        r"CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER|"
-        r"susfs_parse_priority_app_strings|priority uid refresh|"
-        r"优先级\s*UID|priority\s+uid",
-        re.IGNORECASE)
-    remaining = [
-        f"{line_number}: {line}"
-        for line_number, line in enumerate(result.splitlines(), 1)
-        if forbidden.search(line)
-    ]
-    if remaining:
-        raise SystemExit("Priority UID Filter code remains in SukiSU patch:\n" + "\n".join(remaining))
-    return result if result.endswith("\n") else result + "\n"
-
-
 def main() -> None:
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) != 2:
         raise SystemExit(
-            f"Usage: {Path(sys.argv[0]).name} KERNEL_PATCH_FILE [SUKISU_PATCH_FILE]")
-    kernel_path = Path(sys.argv[1])
-    kernel_result = prune_patch(kernel_path.read_text(encoding="utf-8"))
-    kernel_path.write_text(kernel_result, encoding="utf-8")
-    if len(sys.argv) == 3:
-        sukisu_path = Path(sys.argv[2])
-        sukisu_result = prune_sukisu_patch(
-            sukisu_path.read_text(encoding="utf-8"))
-        sukisu_path.write_text(sukisu_result, encoding="utf-8")
+            f"Usage: {Path(sys.argv[0]).name} KERNEL_PATCH_FILE")
+    path = Path(sys.argv[1])
+    result = prune_patch(path.read_text(encoding="utf-8"))
+    path.write_text(result, encoding="utf-8")
 
 
 if __name__ == "__main__":
