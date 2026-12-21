@@ -51,7 +51,7 @@ jobs:
       - name: "6. Checkout and Integrate SukiSU-Nova builtin"
         run: |
           set -euo pipefail
-          git clone --depth=1 --single-branch --branch builtin-lemonadep-lineage24 https://github.com/shs-sssh/SukiSU-Nova.git kernel_source/KernelSU
+          git clone --depth=1 --single-branch --branch builtin https://github.com/huaiding230-code/SukiSU-Nova.git kernel_source/KernelSU
           cd "${GITHUB_WORKSPACE}/kernel_source"
           test -s KernelSU/kernel/Makefile
           ln -s ../KernelSU/kernel drivers/kernelsu
