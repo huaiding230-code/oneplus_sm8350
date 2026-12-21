@@ -3,18 +3,16 @@
 # Diff 功能说明（按文件逐项对应；仅记录 SukiSU 补丁独有或具体适配内容）
 # [01] 管理器 APK 身份识别（kernel/extension/dynamic_sig_fallback.c）：精确匹配 base.apk 文件名，不依赖 DT_REG；目录类型为 DT_UNKNOWN 时仍继续遍历子目录，兼容不同文件系统的 d_type 返回行为，确保后续管理器身份判定可完成。
 # [02] SuCompat 5.4 路径适配（kernel/feature/sucompat.c）：导出 SuCompat 启用状态；在 5.4 syscall 入口按用户指针处理 faccessat/newfstatat 路径，使用 copy_from_user()/untagged_addr() 安全读取并重写 /system/bin/su；保留 execveat/旧内核兼容分支，并在 chroot 环境阻止 SU 路径重定向。SUSFS syscall 接入总览见内核补丁 [15]，此处只说明 SukiSU 侧的具体实现适配。
-# [03] 优先级 UID 刷新触发（kernel/manager/pkg_observer.c）：在 packages.list 对应的包重命名 observer 中调用 susfs_parse_priority_app_strings()，刷新包名到 UID 的过滤表。该功能总览及 UID 表用途已在内核补丁 [12] 说明，这里不重复展开。
-# [04] ksud 能力补充（kernel/policy/app_profile.c）：构造 ksud 的 effective capability 时额外加入 CAP_DAC_READ_SEARCH，允许其执行所需的目录读取/搜索操作；同时将重复的“已是 root”和禁止提权提示改为 pr_info_once，避免同一提示反复刷屏。
-# [05] KSU FD 请求权限校验（kernel/supercall/supercall.c）：处理安装 KSU FD 的 reboot magic 请求前，允许 root 启动阶段请求及管理器 UID 请求，拒绝其他 UID 并返回 -EPERM；FD 安装/释放日志改为 pr_info_once，减少重复日志。
-# [06] setresuid 与 Seccomp 管理标记（kernel/hook/setuid_hook.c）：不再通过关闭 Seccomp 放行管理器或授权应用；改为向共享 seccomp_filter action-cache 放行对应 ABI 的 reboot syscall（覆盖 native/compat），并以 TIF_KSU_MANAGED 标记管理器及授权进程，管理器仍安装 KSU FD；zygote 派生路径在重新判定 UID 前清理旧标记。Seccomp action-cache 与标记机制总览见内核补丁 [16]，此处说明 SukiSU 的 UID 分支和调用时机。
-# [07] Linux 5.4 SELinux 策略接口适配（kernel/selinux/rules.c）：按 5.4 的 selinux_state 或旧式全局 policydb 接口取得策略数据库、读写锁及策略代数；在锁可用时直接更新策略，无法取得锁时回退 stop_machine；策略批处理在受保护的执行路径中应用并刷新 AVC 缓存。此项是 SukiSU sepolicy 接口兼容适配，不重复内核补丁 [14] 的 SELinux 隐藏功能说明。
-# [08] SELinux rules.c 回退重写：撤销 legacy sepolicy patching 的替代实现，恢复原有 5.4 policydb 更新路径。
+# [03] ksud 能力补充（kernel/policy/app_profile.c）：构造 ksud 的 effective capability 时额外加入 CAP_DAC_READ_SEARCH，允许其执行所需的目录读取/搜索操作；同时将重复的“已是 root”和禁止提权提示改为 pr_info_once，避免同一提示反复刷屏。
+# [04] KSU FD 请求权限校验（kernel/supercall/supercall.c）：处理安装 KSU FD 的 reboot magic 请求前，允许 root 启动阶段请求及管理器 UID 请求，拒绝其他 UID 并返回 -EPERM；FD 安装/释放日志改为 pr_info_once，减少重复日志。
+# [05] setresuid 与 Seccomp 管理标记（kernel/hook/setuid_hook.c）：不再通过关闭 Seccomp 放行管理器或授权应用；改为向共享 seccomp_filter action-cache 放行对应 ABI 的 reboot syscall（覆盖 native/compat），并以 TIF_KSU_MANAGED 标记管理器及授权进程，管理器仍安装 KSU FD；zygote 派生路径在重新判定 UID 前清理旧标记。Seccomp action-cache 与标记机制总览见内核补丁 [16]，此处说明 SukiSU 的 UID 分支和调用时机。
+# [06] Linux 5.4 SELinux 策略接口适配（kernel/selinux/rules.c）：按 5.4 的 selinux_state 或旧式全局 policydb 接口取得策略数据库、读写锁及策略代数；在锁可用时直接更新策略，无法取得锁时回退 stop_machine；策略批处理在受保护的执行路径中应用并刷新 AVC 缓存。此项是 SukiSU sepolicy 接口兼容适配，不重复内核补丁 [14] 的 SELinux 隐藏功能说明。
+# [07] SELinux rules.c 回退重写：撤销 legacy sepolicy patching 的替代实现，恢复原有 5.4 policydb 更新路径。
 # 来源：huaiding230-code/SukiSU-Nova commit 035e5b61ce4f031a767a63ece7cb5343bc60a918，仅取 kernel/selinux/rules.c 变更，不包含 Kbuild 修改。
 #
 # 与 Linux 5.10 Android 12 SUSFS 适配基线的差异
 # [01] SuCompat 路径接口：5.4 的 faccessat/stat 在 syscall 入口处理 const char __user **；按 5.4 路径生命周期读取并改写用户路径，保留重定向和 chroot 保护。
-# [02] 优先级 UID 刷新：通过 Linux 5.4 的 LSM inode_rename observer 刷新包名对应 UID，按当前内核接口适配。
-# [03] SukiSU syscall、Seccomp、管理器 FD 和 capability 相关钩子独立于 SUSFS 核心，配合 lemonadep.kernel.patch 提供 5.4 builtin 接口。
+# [02] SukiSU syscall、Seccomp、管理器 FD 和 capability 相关钩子独立于 SUSFS 核心，配合 lemonadep.kernel.patch 提供 5.4 builtin 接口。
 
 diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
 index 50f3c4a8005036acebd0068d7b163a5df9c43b27..5f53197a14477c8bb1083cbd22726682e230d4c0 100644
@@ -296,19 +294,6 @@ diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
  	memcpy_inline(*filename_ptr, sh, sizeof(sh));
  	return;
 
-diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
---- a/kernel/manager/pkg_observer.c
-+++ b/kernel/manager/pkg_observer.c
-@@ -110,6 +110,9 @@
- 
- 	pr_info("renameat: %s -> %s, /data/system d_inode: 0x%lx \n", old_dentry->d_iname, new_dentry->d_iname, system_dir_inode_ptr);
- 	track_throne(false);
-+#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
-+	susfs_parse_priority_app_strings();
-+#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
- #if defined(CONFIG_KSU_SUSFS_SUS_PATH) 
- 	// Renew the sus path uid bitmap filter after packages.list changed
- 	susfs_parse_sus_path_app_strings();
 diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
 --- a/kernel/policy/app_profile.c
 +++ b/kernel/policy/app_profile.c
